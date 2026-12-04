@@ -1150,6 +1150,8 @@ export default function App() {
   const [newsMyTeamsOnly, setNewsMyTeamsOnly] = useState(false);
   const [visibleNewsCount, setVisibleNewsCount] = useState(24);
   const [copiedNewsId, setCopiedNewsId] = useState(null);
+  const [failedNewsImages, setFailedNewsImages] = useState(() => new Set());
+  const newsReqIdRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
@@ -1679,25 +1681,38 @@ export default function App() {
     }
   };
 
-  const fetchNews = async (force = false) => {
+  const fetchNews = async (force = false, silent = false) => {
     if (!force && newsArticles.length > 0 && newsFetchedAt) {
       const ageMs = Date.now() - new Date(newsFetchedAt).getTime();
       if (ageMs < 3 * 60 * 1000) return;
     }
-    setLoadingNews(true);
+    const reqId = ++newsReqIdRef.current;
+    if (!silent) setLoadingNews(true);
     setNewsError('');
     try {
-      const res = await fetch(`/api/news${force ? `?t=${Date.now()}` : ''}`);
+      const res = await fetch(`/api/news${force ? `?force=1&t=${Date.now()}` : ''}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (newsReqIdRef.current !== reqId) return;
       setNewsArticles(Array.isArray(data?.articles) ? data.articles : []);
       setNewsSources(Array.isArray(data?.sources) ? data.sources : []);
       setNewsFetchedAt(data?.fetchedAt || new Date().toISOString());
     } catch (err) {
-      setNewsError(err?.message || 'Unable to reach news feeds');
+      if (newsReqIdRef.current === reqId && !silent) {
+        setNewsError(err?.message || 'Unable to reach news feeds');
+      }
     } finally {
-      setLoadingNews(false);
+      if (newsReqIdRef.current === reqId && !silent) setLoadingNews(false);
     }
+  };
+
+  const markNewsImageFailed = (articleId) => {
+    setFailedNewsImages((prev) => {
+      if (prev.has(articleId)) return prev;
+      const next = new Set(prev);
+      next.add(articleId);
+      return next;
+    });
   };
 
   const copyNewsUrl = async (article, e) => {
@@ -2037,10 +2052,24 @@ export default function App() {
   }, [activeTab, leadersSeason]);
 
   useEffect(() => {
-    if (activeTab === 'news') {
-      fetchNews(false);
-    }
-  }, [activeTab]);
+    if (activeTab !== 'news') return undefined;
+    fetchNews(false);
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchNews(false, true);
+      }
+    }, 5 * 60 * 1000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        fetchNews(false, true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [activeTab, newsFetchedAt]);
 
   useEffect(() => {
     setVisibleNewsCount(24);
@@ -2232,6 +2261,12 @@ export default function App() {
     }
     return counts;
   }, [newsArticles]);
+
+  useEffect(() => {
+    if (newsCategory === 'lockout' && newsArticles.length > 0 && newsCategoryCounts.lockout === 0) {
+      setNewsCategory('all');
+    }
+  }, [newsCategory, newsArticles.length, newsCategoryCounts.lockout]);
 
   const groupedTransactions = useMemo(() => {
     if (feedSort === 'biggestDeals') {
@@ -5185,6 +5220,16 @@ export default function App() {
             },
           };
 
+          const hasLockoutNews = newsCategoryCounts.lockout > 0;
+          const newsCategoryOptions = [
+            { id: 'all', label: `All News (${newsCategoryCounts.all})` },
+            ...(hasLockoutNews ? [{ id: 'lockout', label: `Lockout & CBA (${newsCategoryCounts.lockout})` }] : []),
+            { id: 'signings', label: `Signings & FA (${newsCategoryCounts.signings})` },
+            { id: 'trades', label: `Trades & Rumors (${newsCategoryCounts.trades})` },
+            { id: 'injuries', label: `Injuries & Roster (${newsCategoryCounts.injuries})` },
+            { id: 'league', label: `League News (${newsCategoryCounts.league})` },
+          ];
+
           const hasNewsFilters = Boolean(
             newsCategory !== 'all' || newsSourceFilter !== 'ALL' || newsSearch.trim() || newsMyTeamsOnly
           );
@@ -5202,10 +5247,10 @@ export default function App() {
                   <div>
                     <h2 className="text-xl font-extrabold flex items-center gap-2">
                       <Newspaper className="w-5 h-5 text-sky-500" />
-                      <span>MLB News &amp; Lockout Wire</span>
+                      <span>{hasLockoutNews ? 'MLB News & Lockout Wire' : 'MLB News Wire'}</span>
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Live headlines from MLB Trade Rumors, ESPN, MLB.com, CBS Sports &amp; Yahoo Sports
+                      Auto-updating headlines from MLB Trade Rumors, ESPN, MLB.com, CBS Sports &amp; Yahoo Sports
                       {newsFetchedAt ? ` • Updated ${formatRelativeCardTime(newsFetchedAt)}` : ''}
                     </p>
                   </div>
@@ -5245,7 +5290,11 @@ export default function App() {
                       type="text"
                       value={newsSearch}
                       onChange={(e) => setNewsSearch(e.target.value)}
-                      placeholder="Search headlines, lockout updates, teams, or players..."
+                      placeholder={
+                        hasLockoutNews
+                          ? 'Search headlines, lockout/CBA updates, teams, or players...'
+                          : 'Search MLB headlines, rumors, teams, or players...'
+                      }
                       className="w-full pl-8 pr-8 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-sky-500"
                     />
                     {newsSearch && (
@@ -5287,14 +5336,7 @@ export default function App() {
                   variant="underline"
                   value={newsCategory}
                   onChange={setNewsCategory}
-                  options={[
-                    { id: 'all', label: `All News (${newsCategoryCounts.all})` },
-                    { id: 'lockout', label: `Lockout & CBA (${newsCategoryCounts.lockout})` },
-                    { id: 'signings', label: `Signings & FA (${newsCategoryCounts.signings})` },
-                    { id: 'trades', label: `Trades & Rumors (${newsCategoryCounts.trades})` },
-                    { id: 'injuries', label: `Injuries & Roster (${newsCategoryCounts.injuries})` },
-                    { id: 'league', label: `League News (${newsCategoryCounts.league})` },
-                  ]}
+                  options={newsCategoryOptions}
                 />
 
                 {!loadingNews && newsArticles.length > 0 && (
@@ -5359,28 +5401,30 @@ export default function App() {
                   {/* Featured Top Story */}
                   {featuredArticle && (() => {
                     const catInfo = NEWS_CAT_META[featuredArticle.category] || NEWS_CAT_META.league;
+                    const showFeaturedImg = Boolean(
+                      featuredArticle.imageUrl && !failedNewsImages.has(featuredArticle.id)
+                    );
                     return (
-                      <a
-                        href={featuredArticle.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="group block rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-500/50 shadow-sm overflow-hidden transition"
+                      <article
+                        onClick={(e) => {
+                          if (e.target.closest('a, button')) return;
+                          window.open(featuredArticle.url, '_blank', 'noopener,noreferrer');
+                        }}
+                        className="group cursor-pointer rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-500/50 shadow-sm overflow-hidden transition"
                       >
-                        <div className={`grid grid-cols-1 ${featuredArticle.imageUrl ? 'md:grid-cols-12' : ''}`}>
-                          {featuredArticle.imageUrl && (
+                        <div className={`grid grid-cols-1 ${showFeaturedImg ? 'md:grid-cols-12' : ''}`}>
+                          {showFeaturedImg && (
                             <div className="md:col-span-5 bg-slate-950 overflow-hidden max-h-64 md:max-h-none">
                               <img
                                 src={featuredArticle.imageUrl}
                                 alt={featuredArticle.title}
                                 loading="lazy"
-                                onError={(e) => {
-                                  e.currentTarget.parentElement.style.display = 'none';
-                                }}
+                                onError={() => markNewsImageFailed(featuredArticle.id)}
                                 className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
                               />
                             </div>
                           )}
-                          <div className={`${featuredArticle.imageUrl ? 'md:col-span-7' : ''} p-5 flex flex-col justify-between gap-3`}>
+                          <div className={`${showFeaturedImg ? 'md:col-span-7' : ''} p-5 flex flex-col justify-between gap-3`}>
                             <div className="space-y-2.5">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex flex-wrap items-center gap-1.5">
@@ -5402,9 +5446,14 @@ export default function App() {
                                 </span>
                               </div>
 
-                              <h3 className="text-lg sm:text-xl font-extrabold leading-snug group-hover:text-sky-500 transition">
+                              <a
+                                href={featuredArticle.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="block text-lg sm:text-xl font-extrabold leading-snug group-hover:text-sky-500 transition"
+                              >
                                 {featuredArticle.title}
-                              </h3>
+                              </a>
 
                               {featuredArticle.summary && (
                                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-3">
@@ -5422,7 +5471,6 @@ export default function App() {
                                       key={abbr}
                                       type="button"
                                       onClick={(e) => {
-                                        e.preventDefault();
                                         e.stopPropagation();
                                         openTeamHub(abbr);
                                       }}
@@ -5444,10 +5492,7 @@ export default function App() {
                               <div className="flex items-center gap-2">
                                 <button
                                   type="button"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    copyNewsUrl(featuredArticle, e);
-                                  }}
+                                  onClick={(e) => copyNewsUrl(featuredArticle, e)}
                                   className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold text-slate-400 hover:text-sky-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
                                   title="Copy article link"
                                 >
@@ -5458,15 +5503,20 @@ export default function App() {
                                   )}
                                   <span>{copiedNewsId === featuredArticle.id ? 'Copied' : 'Copy'}</span>
                                 </button>
-                                <span className="inline-flex items-center gap-1 text-xs font-bold text-sky-500">
+                                <a
+                                  href={featuredArticle.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-xs font-bold text-sky-500 hover:underline"
+                                >
                                   <span>Read Article</span>
                                   <ExternalLink className="w-3.5 h-3.5" />
-                                </span>
+                                </a>
                               </div>
                             </div>
                           </div>
                         </div>
-                      </a>
+                      </article>
                     );
                   })()}
 
@@ -5474,13 +5524,15 @@ export default function App() {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                     {gridArticles.map((art) => {
                       const catInfo = NEWS_CAT_META[art.category] || NEWS_CAT_META.league;
+                      const showImg = Boolean(art.imageUrl && !failedNewsImages.has(art.id));
                       return (
-                        <a
+                        <article
                           key={art.id}
-                          href={art.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="group flex flex-col justify-between p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-500/50 shadow-sm transition gap-3"
+                          onClick={(e) => {
+                            if (e.target.closest('a, button')) return;
+                            window.open(art.url, '_blank', 'noopener,noreferrer');
+                          }}
+                          className="group cursor-pointer flex flex-col justify-between p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-500/50 shadow-sm transition gap-3"
                         >
                           <div className="flex items-start gap-3.5">
                             <div className="min-w-0 flex-1 space-y-1.5">
@@ -5500,9 +5552,14 @@ export default function App() {
                                 </span>
                               </div>
 
-                              <h3 className="font-bold text-sm sm:text-[15px] leading-snug group-hover:text-sky-500 transition">
+                              <a
+                                href={art.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="block font-bold text-sm sm:text-[15px] leading-snug group-hover:text-sky-500 transition"
+                              >
                                 {art.title}
-                              </h3>
+                              </a>
 
                               {art.summary && (
                                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed line-clamp-2">
@@ -5511,15 +5568,13 @@ export default function App() {
                               )}
                             </div>
 
-                            {art.imageUrl && (
+                            {showImg && (
                               <div className="w-20 h-20 sm:w-24 sm:h-20 rounded-md overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 border border-slate-200/70 dark:border-slate-700/60">
                                 <img
                                   src={art.imageUrl}
                                   alt=""
                                   loading="lazy"
-                                  onError={(e) => {
-                                    e.currentTarget.parentElement.style.display = 'none';
-                                  }}
+                                  onError={() => markNewsImageFailed(art.id)}
                                   className="w-full h-full object-cover"
                                 />
                               </div>
@@ -5535,7 +5590,6 @@ export default function App() {
                                     key={abbr}
                                     type="button"
                                     onClick={(e) => {
-                                      e.preventDefault();
                                       e.stopPropagation();
                                       openTeamHub(abbr);
                                     }}
@@ -5557,10 +5611,7 @@ export default function App() {
                             <div className="flex items-center gap-2 shrink-0">
                               <button
                                 type="button"
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  copyNewsUrl(art, e);
-                                }}
+                                onClick={(e) => copyNewsUrl(art, e)}
                                 title={copiedNewsId === art.id ? 'Copied link!' : 'Copy article link'}
                                 aria-label="Copy article link"
                                 className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-sky-500 transition"
@@ -5571,13 +5622,18 @@ export default function App() {
                                   <Copy className="w-3.5 h-3.5" />
                                 )}
                               </button>
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400 group-hover:text-sky-500 transition">
+                              <a
+                                href={art.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400 group-hover:text-sky-500 transition"
+                              >
                                 <span>Read</span>
                                 <ExternalLink className="w-3 h-3" />
-                              </span>
+                              </a>
                             </div>
                           </div>
-                        </a>
+                        </article>
                       );
                     })}
                   </div>
@@ -6521,10 +6577,10 @@ export default function App() {
                                   <span className="text-sky-500 tabular-nums">#{hubTeamStats.ranks.ops}</span>
                                 </div>
                                 <div className="text-xl font-black tabular-nums mt-0.5">
-                                  {hubTeamStats.hitting.ops.toFixed(3).replace(/^0/, '')}
+                                  {Number(hubTeamStats.hitting?.ops || 0).toFixed(3).replace(/^0/, '')}
                                 </div>
                                 <div className="text-[10px] text-slate-500 mt-0.5 tabular-nums">
-                                  {hubTeamStats.hitting.runsPerGame.toFixed(2)} R/G • {hubTeamStats.hitting.homeRuns} HR
+                                  {Number(hubTeamStats.hitting?.runsPerGame || 0).toFixed(2)} R/G • {hubTeamStats.hitting?.homeRuns ?? 0} HR
                                 </div>
                               </div>
 
@@ -6534,10 +6590,10 @@ export default function App() {
                                   <span className="text-emerald-500 tabular-nums">#{hubTeamStats.ranks.era}</span>
                                 </div>
                                 <div className="text-xl font-black tabular-nums mt-0.5">
-                                  {hubTeamStats.pitching.era.toFixed(2)}
+                                  {Number(hubTeamStats.pitching?.era || 0).toFixed(2)}
                                 </div>
                                 <div className="text-[10px] text-slate-500 mt-0.5 tabular-nums">
-                                  {hubTeamStats.pitching.whip.toFixed(2)} WHIP • {hubTeamStats.pitching.kPer9.toFixed(1)} K/9
+                                  {Number(hubTeamStats.pitching?.whip || 0).toFixed(2)} WHIP • {Number(hubTeamStats.pitching?.kPer9 || 0).toFixed(1)} K/9
                                 </div>
                               </div>
 
@@ -6560,7 +6616,7 @@ export default function App() {
                                     : hubTeamStats.record.runDiff}
                                 </div>
                                 <div className="text-[10px] text-slate-500 mt-0.5 tabular-nums">
-                                  Pyth {hubTeamStats.record.pythWinPct.toFixed(3).replace(/^0/, '')} • {hubTeamStats.record.wins}-{hubTeamStats.record.losses}
+                                  Pyth {Number(hubTeamStats.record?.pythWinPct || 0).toFixed(3).replace(/^0/, '')} • {hubTeamStats.record?.wins ?? 0}-{hubTeamStats.record?.losses ?? 0}
                                 </div>
                               </div>
 
@@ -6570,7 +6626,7 @@ export default function App() {
                                   <span className="text-indigo-400 tabular-nums">#{hubTeamStats.ranks.fpct}</span>
                                 </div>
                                 <div className="text-xl font-black tabular-nums mt-0.5">
-                                  {hubTeamStats.fielding.fieldingPct.toFixed(3).replace(/^0/, '')}
+                                  {Number(hubTeamStats.fielding?.fieldingPct || 0).toFixed(3).replace(/^0/, '')}
                                 </div>
                                 <div className="text-[10px] text-slate-500 mt-0.5 tabular-nums">
                                   {hubTeamStats.fielding.errors} E • {hubTeamStats.fielding.doublePlays} DP
@@ -6580,11 +6636,11 @@ export default function App() {
 
                             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-1">
                               {[
-                                { label: 'OPS', rank: hubTeamStats.ranks.ops, val: hubTeamStats.hitting.ops.toFixed(3).replace(/^0/, '') },
+                                { label: 'OPS', rank: hubTeamStats.ranks?.ops, val: Number(hubTeamStats.hitting?.ops || 0).toFixed(3).replace(/^0/, '') },
                                 { label: 'Runs', rank: hubTeamStats.ranks.runs, val: `${hubTeamStats.hitting.runs}` },
-                                { label: 'ERA', rank: hubTeamStats.ranks.era, val: hubTeamStats.pitching.era.toFixed(2) },
-                                { label: 'WHIP', rank: hubTeamStats.ranks.whip, val: hubTeamStats.pitching.whip.toFixed(2) },
-                                { label: 'Fielding', rank: hubTeamStats.ranks.fpct, val: hubTeamStats.fielding.fieldingPct.toFixed(3).replace(/^0/, '') },
+                                { label: 'ERA', rank: hubTeamStats.ranks?.era, val: Number(hubTeamStats.pitching?.era || 0).toFixed(2) },
+                                { label: 'WHIP', rank: hubTeamStats.ranks?.whip, val: Number(hubTeamStats.pitching?.whip || 0).toFixed(2) },
+                                { label: 'Fielding', rank: hubTeamStats.ranks?.fpct, val: Number(hubTeamStats.fielding?.fieldingPct || 0).toFixed(3).replace(/^0/, '') },
                               ].map((metric) => (
                                 <div
                                   key={metric.label}
