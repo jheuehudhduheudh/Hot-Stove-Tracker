@@ -3045,10 +3045,20 @@ export default function App() {
                                 >
                                   {pl.fullName}
                                 </button>
-                                <div className="text-[11px] text-white/85 font-semibold mt-0.5">
-                                  Age {pl.age} • B/T {pl.bats}/{pl.throws}
-                                  {pl.height ? ` • ${pl.height}` : ''}
-                                </div>
+                                {(() => {
+                                  const bioParts = [
+                                    pl.age && pl.age !== '—' ? `Age ${pl.age}` : null,
+                                    pl.bats && pl.bats !== '—' && pl.throws && pl.throws !== '—'
+                                      ? `B/T ${pl.bats}/${pl.throws}`
+                                      : null,
+                                    pl.height || null,
+                                  ].filter(Boolean);
+                                  return bioParts.length > 0 ? (
+                                    <div className="text-[11px] text-white/85 font-semibold mt-0.5">
+                                      {bioParts.join(' • ')}
+                                    </div>
+                                  ) : null;
+                                })()}
                               </div>
                             </div>
                             <button
@@ -3470,12 +3480,16 @@ export default function App() {
                         {playerStats?.fullName || selectedPlayer.playerName}
                       </h2>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/90 font-semibold mt-1.5">
-                        {playerStats?.age && <span>Age {playerStats.age}</span>}
-                        {playerStats?.bats && playerStats?.throws && (
+                        {playerStats?.age && playerStats.age !== '—' && <span>Age {playerStats.age}</span>}
+                        {playerStats?.bats && playerStats.bats !== '—' && playerStats?.throws && playerStats.throws !== '—' && (
                           <span>B/T: {playerStats.bats}/{playerStats.throws}</span>
                         )}
-                        {playerStats?.height && (
-                          <span>{playerStats.height} • {playerStats.weight} lbs</span>
+                        {(playerStats?.height || playerStats?.weight) && (
+                          <span>
+                            {[playerStats.height, playerStats.weight ? `${playerStats.weight} lbs` : null]
+                              .filter(Boolean)
+                              .join(' • ')}
+                          </span>
                         )}
                         {playerStats?.mlbDebutDate && (
                           <span>MLB Debut: {playerStats.mlbDebutDate}</span>
@@ -3521,8 +3535,18 @@ export default function App() {
                   <BaseballLoader label="Loading career stats, splits & Baseball Savant profile" />
                 </div>
               ) : !playerStats ? (
-                <div className="p-12 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center text-sm text-slate-400">
-                  Unable to load profile for this player right now.
+                <div className="p-10 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center space-y-3">
+                  <p className="text-sm font-semibold text-slate-500 dark:text-slate-400">
+                    Unable to load profile for {selectedPlayer.playerName || 'this player'} right now.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openPlayerModal(selectedPlayer.playerId, selectedPlayer.playerName, selectedPlayer.teamAbbr)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Retry Loading Profile</span>
+                  </button>
                 </div>
               ) : (
                 <>
@@ -6140,15 +6164,11 @@ export default function App() {
                                       className="w-full flex items-center justify-between gap-2 text-xs p-1.5 rounded-lg hover:bg-slate-200/60 dark:hover:bg-slate-800/80 text-left transition group"
                                     >
                                       <span className="flex items-center gap-2 min-w-0">
-                                        <img
-                                          src={`https://midfield.mlbstatic.com/v1/people/${p.playerId}/spots/60`}
-                                          alt={p.fullName}
-                                          loading="lazy"
-                                          onError={(e) => {
-                                            e.currentTarget.style.display = 'none';
-                                          }}
-                                          className="w-6 h-6 rounded-full object-cover bg-slate-200 dark:bg-slate-800 shrink-0"
-                                          style={{ border: `1.5px solid ${info.color}` }}
+                                        <PlayerPortrait
+                                          playerId={p.playerId}
+                                          playerName={p.fullName}
+                                          teamAbbr={hubTeam}
+                                          size="xs"
                                         />
                                         <span className="font-bold truncate group-hover:text-sky-500 transition">
                                           {p.jerseyNumber ? <span className="text-slate-400 font-semibold mr-1 tabular-nums">#{p.jerseyNumber}</span> : null}
@@ -6271,7 +6291,7 @@ export default function App() {
                                     {s.status}
                                   </span>
                                   <span>•</span>
-                                  <span>{new Date(s.reported_at).toLocaleDateString()}</span>
+                                  <span>{formatSafeCardDate(s.reported_at)}</span>
                                 </div>
                               </div>
                             </li>
