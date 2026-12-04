@@ -41,7 +41,7 @@ export default function PlayerPortrait({
   const widthParam = size === 'lg' || size === 'xl' ? 320 : 213;
 
   const photoSrc = validId
-    ? `/api/player?photo=1&id=${validId}&w=${widthParam}${
+    ? `/api/player?photo=2&id=${validId}&w=${widthParam}${
         cleanName ? `&name=${encodeURIComponent(cleanName)}` : ''
       }`
     : null;
