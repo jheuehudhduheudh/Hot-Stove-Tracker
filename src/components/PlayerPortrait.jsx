@@ -3,7 +3,7 @@ import { getTeamInfo } from '../data/mlbData';
 import { resolveActiveTeamAbbr, getPlayerInitials } from '../lib/pinnedPlayers';
 
 const SIZE_CLASSES = {
-  xs: { box: 'w-8 h-8', text: 'text-[10px]' },
+  xs: { box: 'w-7 h-7', text: 'text-[10px]' },
   sm: { box: 'w-10 h-10', text: 'text-xs' },
   md: { box: 'w-12 h-12', text: 'text-sm' },
   lg: { box: 'w-16 h-16', text: 'text-base' },
@@ -11,9 +11,10 @@ const SIZE_CLASSES = {
 };
 
 /**
- * Stable fixed-dimension player portrait with a clean head-silhouette + initials fallback.
- * Never shows broken-image icons or shifts layout if a headshot is missing or fails to load.
- * Omits team accent colors when a team is discontinued or unavailable.
+ * Stable fixed-dimension player portrait using MLB's official headshot CDN
+ * (MLB -> MiLB fallback -> clean head-silhouette + initials).
+ * Omits Cloudinary's d_people:generic directive so missing photos 404 cleanly
+ * instead of rendering MLB's generic home-plate badge.
  */
 export default function PlayerPortrait({
   playerId,
@@ -23,19 +24,27 @@ export default function PlayerPortrait({
   rounded = 'full',
   className = '',
 }) {
-  const [imgFailed, setImgFailed] = useState(false);
+  const numericId = Number(playerId);
+  const validId = Number.isInteger(numericId) && numericId > 0 ? numericId : null;
+  const [stage, setStage] = useState(0);
 
   useEffect(() => {
-    setImgFailed(false);
-  }, [playerId]);
+    setStage(0);
+  }, [validId]);
 
   const activeAbbr = resolveActiveTeamAbbr(teamAbbr);
   const team = activeAbbr ? getTeamInfo(activeAbbr) : null;
   const initials = getPlayerInitials(playerName);
   const dims = SIZE_CLASSES[size] || SIZE_CLASSES.md;
   const radiusClass = rounded === 'lg' ? 'rounded-lg' : 'rounded-full';
-  const spotSize = size === 'lg' || size === 'xl' ? 180 : 120;
-  const hasValidId = Boolean(playerId && Number.isFinite(Number(playerId)) && Number(playerId) > 0);
+  const widthParam = size === 'lg' || size === 'xl' ? 320 : 213;
+
+  const sources = validId
+    ? [
+        `https://img.mlbstatic.com/mlb-photos/image/upload/w_${widthParam},q_auto:best,f_auto/v1/people/${validId}/headshot/67/current`,
+        `https://img.mlbstatic.com/mlb-photos/image/upload/w_${widthParam},q_auto:best,f_auto/v1/people/${validId}/headshot/milb/current`,
+      ]
+    : [];
 
   return (
     <div
@@ -44,16 +53,16 @@ export default function PlayerPortrait({
       } ${className}`}
       style={team ? { border: `2.5px solid ${team.color}` } : undefined}
     >
-      {hasValidId && !imgFailed ? (
+      {validId && stage < sources.length ? (
         <img
-          src={`https://midfield.mlbstatic.com/v1/people/${playerId}/spots/${spotSize}`}
+          src={sources[stage]}
           alt={playerName || 'MLB Player'}
           loading="lazy"
           onLoad={(e) => {
-            if (e.currentTarget.naturalWidth === 0) setImgFailed(true);
+            if (e.currentTarget.naturalWidth === 0) setStage((s) => s + 1);
           }}
-          onError={() => setImgFailed(true)}
-          className="w-full h-full object-cover block"
+          onError={() => setStage((s) => s + 1)}
+          className="w-full h-full object-cover object-top block"
         />
       ) : (
         <div className="relative w-full h-full flex items-center justify-center bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-200">
