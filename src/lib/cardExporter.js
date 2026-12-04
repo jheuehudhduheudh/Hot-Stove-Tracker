@@ -11,6 +11,18 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+async function loadPlayerHeadshot(playerId) {
+  const numericId = Number(playerId);
+  if (!Number.isInteger(numericId) || numericId <= 0) return null;
+  const primary = await loadCorsImage(
+    `https://img.mlbstatic.com/mlb-photos/image/upload/w_320,q_auto:best/v1/people/${numericId}/headshot/67/current`
+  );
+  if (primary) return primary;
+  return loadCorsImage(
+    `https://img.mlbstatic.com/mlb-photos/image/upload/w_320,q_auto:best/v1/people/${numericId}/headshot/milb/current`
+  );
+}
+
 function loadCorsImage(url, timeoutMs = 2500) {
   return new Promise((resolve) => {
     if (!url) return resolve(null);
@@ -73,7 +85,8 @@ function drawAvatarMedallion(ctx, img, x, y, size, teamColor, initials, jerseyNu
       const ratio = Math.max(size / img.width, size / img.height);
       const dw = img.width * ratio;
       const dh = img.height * ratio;
-      ctx.drawImage(img, x + (size - dw) / 2, y + (size - dh) / 2, dw, dh);
+      const offsetY = dh > size ? (size - dh) * 0.14 : (size - dh) / 2;
+      ctx.drawImage(img, x + (size - dw) / 2, y + offsetY, dw, dh);
     } catch {
       // Fall through to initials if drawing fails
       img = null;
@@ -188,11 +201,8 @@ export async function exportPlayerCardPng({
   ctx.fillText(teamInfo?.abbr || 'MLB', W - 28, heroH / 2 + 12);
   ctx.restore();
 
-  // Attempt CORS-safe headshot load
-  const headshotUrl = playerStats.id
-    ? `https://midfield.mlbstatic.com/v1/people/${playerStats.id}/spots/180`
-    : null;
-  const avatarImg = await loadCorsImage(headshotUrl);
+  // Attempt CORS-safe official headshot load (MLB -> MiLB fallback)
+  const avatarImg = await loadPlayerHeadshot(playerStats.id);
   const initials = (playerStats.fullName || 'ML')
     .split(' ')
     .map((w) => w[0])
@@ -433,8 +443,8 @@ export async function exportCompareCardPng({
   ctx.fillRect(0, 0, W, heroH);
 
   const [imgA, imgB] = await Promise.all([
-    loadCorsImage(playerA.id ? `https://midfield.mlbstatic.com/v1/people/${playerA.id}/spots/180` : null),
-    loadCorsImage(playerB.id ? `https://midfield.mlbstatic.com/v1/people/${playerB.id}/spots/180` : null),
+    loadPlayerHeadshot(playerA.id),
+    loadPlayerHeadshot(playerB.id),
   ]);
 
   const initA = (playerA.fullName || 'A').split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
