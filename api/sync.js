@@ -1379,8 +1379,12 @@ export default async function handler(req, res) {
           const ctrl = new AbortController();
           const t = setTimeout(() => ctrl.abort(), 2500);
           try {
+            const asciiName = String(nm || '')
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .trim();
             const r = await fetch(
-              `https://statsapi.mlb.com/api/v1/people/search?names=${encodeURIComponent(nm)}`,
+              `https://statsapi.mlb.com/api/v1/people/search?names=${encodeURIComponent(asciiName || nm)}`,
               { signal: ctrl.signal }
             );
             if (r.ok) {
