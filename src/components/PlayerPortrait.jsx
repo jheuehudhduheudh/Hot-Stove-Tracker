@@ -11,10 +11,10 @@ const SIZE_CLASSES = {
 };
 
 /**
- * Stable fixed-dimension player portrait using MLB's official headshot CDN
- * (MLB -> MiLB fallback -> clean head-silhouette + initials).
- * Omits Cloudinary's d_people:generic directive so missing photos 404 cleanly
- * instead of rendering MLB's generic home-plate badge.
+ * Lockout-proof fixed-dimension player portrait.
+ * Routes through /api/player?photo=1 which detects MLB's generic home-plate
+ * lockout placeholder and automatically resolves real ESPN headshots (with
+ * MiLB fallback and clean head-and-shoulders silhouette + initials on 404).
  */
 export default function PlayerPortrait({
   playerId,
@@ -26,25 +26,25 @@ export default function PlayerPortrait({
 }) {
   const numericId = Number(playerId);
   const validId = Number.isInteger(numericId) && numericId > 0 ? numericId : null;
-  const [stage, setStage] = useState(0);
+  const cleanName = String(playerName || '').trim();
+  const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
-    setStage(0);
-  }, [validId]);
+    setImgFailed(false);
+  }, [validId, cleanName]);
 
   const activeAbbr = resolveActiveTeamAbbr(teamAbbr);
   const team = activeAbbr ? getTeamInfo(activeAbbr) : null;
-  const initials = getPlayerInitials(playerName);
+  const initials = getPlayerInitials(cleanName);
   const dims = SIZE_CLASSES[size] || SIZE_CLASSES.md;
   const radiusClass = rounded === 'lg' ? 'rounded-lg' : 'rounded-full';
   const widthParam = size === 'lg' || size === 'xl' ? 320 : 213;
 
-  const sources = validId
-    ? [
-        `https://img.mlbstatic.com/mlb-photos/image/upload/w_${widthParam},q_auto:best,f_auto/v1/people/${validId}/headshot/67/current`,
-        `https://img.mlbstatic.com/mlb-photos/image/upload/w_${widthParam},q_auto:best,f_auto/v1/people/${validId}/headshot/milb/current`,
-      ]
-    : [];
+  const photoSrc = validId
+    ? `/api/player?photo=1&id=${validId}&w=${widthParam}${
+        cleanName ? `&name=${encodeURIComponent(cleanName)}` : ''
+      }`
+    : null;
 
   return (
     <div
@@ -53,15 +53,15 @@ export default function PlayerPortrait({
       } ${className}`}
       style={team ? { border: `2.5px solid ${team.color}` } : undefined}
     >
-      {validId && stage < sources.length ? (
+      {photoSrc && !imgFailed ? (
         <img
-          src={sources[stage]}
-          alt={playerName || 'MLB Player'}
+          src={photoSrc}
+          alt={cleanName || 'MLB Player'}
           loading="lazy"
           onLoad={(e) => {
-            if (e.currentTarget.naturalWidth === 0) setStage((s) => s + 1);
+            if (e.currentTarget.naturalWidth === 0) setImgFailed(true);
           }}
-          onError={() => setStage((s) => s + 1)}
+          onError={() => setImgFailed(true)}
           className="w-full h-full object-cover object-top block"
         />
       ) : (
