@@ -15,7 +15,7 @@ async function loadPlayerHeadshot(playerId, playerName = '') {
   const numericId = Number(playerId);
   if (!Number.isInteger(numericId) || numericId <= 0) return null;
   const cleanName = String(playerName || '').trim();
-  const proxyUrl = `/api/player?photo=1&proxy=1&id=${numericId}&w=320${
+  const proxyUrl = `/api/player?photo=2&proxy=1&id=${numericId}&w=320${
     cleanName ? `&name=${encodeURIComponent(cleanName)}` : ''
   }`;
   return loadCorsImage(proxyUrl, 4500);
