@@ -256,7 +256,7 @@ const WORD_NUMBERS = {
 };
 
 const SPECULATION_RUMOR_RE =
-  /(\?|receiving\s+.*interest|drawing\s+.*interest|trade\s+interest|listening\s+to|could\s+|might\s+|should\s+|will\s+sign|predicted\s+to|expected\s+to|looking\s+to|hopeful\s+to|trying\s+to|interested\s+in|willing\s+to|rumors|mailbag|live\s+chat|poll|predictions|projections|offseason\s+outlook|stock\s+watch|rankings|candidates|top\s+\d+|podcast|notes:|the\s+opener:|open\s+to|pursuing|eyeing|targeting|linked\s+to|meeting\s+with|unlikely\s+to|shopping\s+|international\s+amateur|draft\s+pick|(?:sign|signs|signed|agree|agrees|agreed)\s+(?:with|in)\s+(?:npb|kbo|japan|korea)|mexican\s+league|independent\s+league|in\s+agreement\s+with\s+.*on\s+coaching|hires\s+|hire\s+|manager\s+|coach|front\s+office|general\s+manager|best\s+fits\s+for|chat\s+transcript)/i;
+  /(\?|receiving\s+.*interest|drawing\s+.*interest|trade\s+interest|listening\s+to|could\s+|might\s+|should\s+|will\s+sign|predicted\s+to|expected\s+to|looking\s+to|hopeful\s+to|hoping\s+to|planning\s+to|plans\s+to|plan\s+to|want(?:s|ing)?\s+to\s+(?:sign|add|extend|trade)|at\s+least\s+(?:one|two|three|a\s+couple)\s+more|trying\s+to|interested\s+in|willing\s+to|rumors|mailbag|live\s+chat|poll|predictions|projections|offseason\s+outlook|stock\s+watch|rankings|candidates|top\s+\d+|podcast|notes:|the\s+opener:|open\s+to|pursuing|eyeing|targeting|linked\s+to|meeting\s+with|unlikely\s+to|shopping\s+|international\s+amateur|draft\s+pick|(?:sign|signs|signed|agree|agrees|agreed)\s+(?:with|in)\s+(?:npb|kbo|japan|korea)|mexican\s+league|independent\s+league|in\s+agreement\s+with\s+.*on\s+coaching|hires\s+|hire\s+|manager\s+|coach|front\s+office|general\s+manager|best\s+fits\s+for|chat\s+transcript)/i;
 
 const DEAL_ACTION_RE =
   /\b(sign|signs|signed|re-sign|re-signs|re-signed|agree|agrees|agreed|extend|extends|extended|extension|avoids?\s+arbitration)\b/i;
@@ -631,7 +631,7 @@ function parseContractDetails(title, bodyText = '', playerName = '') {
 }
 
 const INVALID_PLAYER_CANDIDATE_RE =
-  /^(To|A|An|The|Club|Mutual|Player|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Eleven|Twelve|Minor|Major|Contract|Free|Agent|Agents|Left|Right|Lefty|Righty|Southpaw|Ace|Closer|Setup|Swingman|Hurler|Backstop|Corner|First|Second|Third|Center|Designated|Former|Ex|Superstar|Phenom|Rookie|Reliever|Starter|Pitcher|Catcher|Infielder|Outfielder|Shortstop|Utility|Veteran|Slugger|Star|Japanese|Korean|All|New|York|Los|Angeles|San|Diego|Francisco|St|Louis|Tampa|Bay|Kansas|City|Chicago|White|Red|Blue|Jays|Sox|Mets|Yankees|Dodgers|Cubs|Braves|Astros|Phillies|Padres|Mariners|Rangers|Orioles|Twins|Guardians|Tigers|Royals|Angels|Athletics|Diamondbacks|Rockies|Giants|Cardinals|Pirates|Reds|Brewers|Marlins|Nationals|Rays|Report|Reports|Sources|Source|Deal|Terms|Year|Million|Pending|Agreement|Agree|Agreed|Signs|Signed|Re-Signs|Re-Signed)\b/i;
+  /^(To|A|An|The|At|Least|More|Club|Mutual|Player|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Eleven|Twelve|Minor|Major|Contract|Free|Agent|Agents|RHP|LHP|SP|RP|C|1B|2B|3B|SS|LF|CF|RF|OF|DH|INF|UTL|IF|TWP|Left|Right|Lefty|Righty|Southpaw|Ace|Closer|Setup|Swingman|Hurler|Backstop|Corner|First|Second|Third|Center|Designated|Former|Ex|Superstar|Phenom|Rookie|Reliever|Starter|Starting|Pitcher|Pitchers|Catcher|Infielder|Outfielder|Shortstop|Utility|Veteran|Slugger|Star|Japanese|Korean|All|New|York|Los|Angeles|San|Diego|Francisco|St|Louis|Tampa|Bay|Kansas|City|Chicago|White|Red|Blue|Jays|Sox|Mets|Yankees|Dodgers|Cubs|Braves|Astros|Phillies|Padres|Mariners|Rangers|Orioles|Twins|Guardians|Tigers|Royals|Angels|Athletics|Diamondbacks|Rockies|Giants|Cardinals|Pirates|Reds|Brewers|Marlins|Nationals|Rays|Report|Reports|Sources|Source|Deal|Terms|Year|Million|Pending|Agreement|Agree|Agreed|Signs|Signed|Re-Signs|Re-Signed)\b/i;
 
 const NAME_PARTICLE_WORDS = new Set(['de', 'da', 'del', 'della', 'di', 'la', 'le', 'van', 'von', 'st', 'st.', 'mc', 'mac']);
 
@@ -1601,7 +1601,7 @@ export default async function handler(req, res) {
     {
       const { data: oldReportedRows } = await supabase
         .from('transactions')
-        .select('id, external_id, to_team, player_id, player_name, reported_at, total_value_millions, contract_notes, status')
+        .select('id, external_id, headline, to_team, player_id, player_name, reported_at, total_value_millions, contract_notes, status')
         .eq('status', 'REPORTED')
         .like('external_id', 'mlbtr-deal-%');
 
@@ -1615,8 +1615,13 @@ export default async function handler(req, res) {
         const pid = row.player_id ? Number(row.player_id) : null;
         const norm = row.player_name ? normalizePersonKey(row.player_name) : '';
 
-        // 1. Auto-remove previously mis-parsed descriptor names (e.g. "righty Gausman", "lefty Peterson")
-        if (!row.player_name || !cleanCandidateName(row.player_name)) {
+        // 1. Auto-remove previously mis-parsed descriptor names (e.g. "righty Gausman", "RHP Soroka")
+        //    or speculation/rumor headlines (e.g. "Padres Planning To Sign At Least Two More Starting Pitchers")
+        if (
+          !row.player_name ||
+          !cleanCandidateName(row.player_name) ||
+          (row.headline && SPECULATION_RUMOR_RE.test(row.headline))
+        ) {
           cleanupDuplicateIds.push(row.id);
           continue;
         }
