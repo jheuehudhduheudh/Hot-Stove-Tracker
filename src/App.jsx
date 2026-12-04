@@ -4,7 +4,7 @@ import {
   CheckCircle2, Clock, AlertTriangle, Users, Trophy, Flame,
   X, ShieldAlert, ArrowLeftRight, Database,
   ExternalLink, DollarSign, Activity, Star, BarChart3, Calendar,
-  ChevronLeft, ChevronRight, Award, Shield, Bookmark, Play, Share2, Check, ArrowUp, History, ChevronDown, Scale, Pin, User, Copy
+  ChevronLeft, ChevronRight, Award, Shield, Bookmark, Play, Share2, Check, ArrowUp, History, ChevronDown, Scale, Pin, User, Copy, Newspaper
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import { exportPlayerCardPng, exportCompareCardPng } from './lib/cardExporter';
@@ -32,7 +32,7 @@ const OFFSEASON_CYCLES = Array.from({ length: 4 }, (_, i) => {
 const FA_CLASS_YEARS = Array.from({ length: 12 }, (_, i) => String(LATEST_MLB_SEASON - i));
 const ALL_SEASON_YEARS = Array.from({ length: Math.max(1, LATEST_MLB_SEASON - 2000 + 1) }, (_, i) => String(LATEST_MLB_SEASON - i));
 const QUICK_YEARS = [String(LATEST_MLB_SEASON), String(LATEST_MLB_SEASON - 1), String(LATEST_MLB_SEASON - 2)];
-const MAIN_TAB_ORDER = ['feed', 'freeAgents', 'scoresStandings', 'leaders', 'teamHub', 'leaderboard'];
+const MAIN_TAB_ORDER = ['feed', 'news', 'freeAgents', 'scoresStandings', 'leaders', 'teamHub', 'leaderboard'];
 
 const QUICK_JUMP_DATES = [
   { label: '2026 WS G5 (MIL @ TB)', date: '2026-10-28' },
@@ -290,6 +290,17 @@ function formatExactMillionsTooltip(val) {
   const n = Number(val);
   if (!Number.isFinite(n) || n <= 0) return '$0';
   return `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}M`;
+}
+
+function cleanContractNote(raw) {
+  const decoded = decodeHtml(raw);
+  if (!decoded) return '';
+  return decoded
+    .replace(
+      /^(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z.]*\s+\d{1,2}(?:,\s*\d{4})?\s*[:\-–—]\s*|\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?)\s*(?:[A-Z]{2,3}\s*)?[:\-–—]?\s*|\d{1,2}\s*:\s*)+/i,
+      ''
+    )
+    .trim();
 }
 
 const MOVE_TYPE_LABELS = {
@@ -1034,7 +1045,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState(() => {
     const t = getInitialUrlParams().get('tab');
-    return ['feed', 'freeAgents', 'scoresStandings', 'leaders', 'teamHub', 'leaderboard'].includes(t) ? t : 'feed';
+    return MAIN_TAB_ORDER.includes(t) ? t : 'feed';
   });
   const [tabDirection, setTabDirection] = useState('right');
   const [, setClockTick] = useState(0);
@@ -1126,6 +1137,19 @@ export default function App() {
   const [bigDealsOnly, setBigDealsOnly] = useState(false);
   const [copiedTxId, setCopiedTxId] = useState(null);
   const [visibleFeedCount, setVisibleFeedCount] = useState(40);
+
+  // MLB News Tab state
+  const [newsArticles, setNewsArticles] = useState([]);
+  const [newsSources, setNewsSources] = useState([]);
+  const [newsFetchedAt, setNewsFetchedAt] = useState(null);
+  const [loadingNews, setLoadingNews] = useState(false);
+  const [newsError, setNewsError] = useState('');
+  const [newsCategory, setNewsCategory] = useState('all');
+  const [newsSourceFilter, setNewsSourceFilter] = useState('ALL');
+  const [newsSearch, setNewsSearch] = useState('');
+  const [newsMyTeamsOnly, setNewsMyTeamsOnly] = useState(false);
+  const [visibleNewsCount, setVisibleNewsCount] = useState(24);
+  const [copiedNewsId, setCopiedNewsId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
@@ -1655,6 +1679,61 @@ export default function App() {
     }
   };
 
+  const fetchNews = async (force = false) => {
+    if (!force && newsArticles.length > 0 && newsFetchedAt) {
+      const ageMs = Date.now() - new Date(newsFetchedAt).getTime();
+      if (ageMs < 3 * 60 * 1000) return;
+    }
+    setLoadingNews(true);
+    setNewsError('');
+    try {
+      const res = await fetch(`/api/news${force ? `?t=${Date.now()}` : ''}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setNewsArticles(Array.isArray(data?.articles) ? data.articles : []);
+      setNewsSources(Array.isArray(data?.sources) ? data.sources : []);
+      setNewsFetchedAt(data?.fetchedAt || new Date().toISOString());
+    } catch (err) {
+      setNewsError(err?.message || 'Unable to reach news feeds');
+    } finally {
+      setLoadingNews(false);
+    }
+  };
+
+  const copyNewsUrl = async (article, e) => {
+    if (e) e.stopPropagation();
+    const url = article?.url;
+    if (!url) return;
+    let copied = false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedNewsId(article.id);
+      setTimeout(() => setCopiedNewsId((cur) => (cur === article.id ? null : cur)), 1600);
+    }
+  };
+
   useEffect(() => {
     fetchTransactions(true);
   }, []);
@@ -1725,7 +1804,7 @@ export default function App() {
       const tm = (params.get('team') || '').toUpperCase();
       const dt = params.get('date');
 
-      if (tab && ['feed', 'freeAgents', 'scoresStandings', 'leaders', 'teamHub', 'leaderboard'].includes(tab)) {
+      if (tab && MAIN_TAB_ORDER.includes(tab)) {
         setActiveTab(tab);
       } else if (!pid && !gpk) {
         setActiveTab('feed');
@@ -1958,6 +2037,16 @@ export default function App() {
   }, [activeTab, leadersSeason]);
 
   useEffect(() => {
+    if (activeTab === 'news') {
+      fetchNews(false);
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    setVisibleNewsCount(24);
+  }, [newsCategory, newsSourceFilter, newsSearch, newsMyTeamsOnly]);
+
+  useEffect(() => {
     if (activeTab === 'teamHub' && hubTeam) {
       let cancelled = false;
       setLoadingHubRoster(true);
@@ -2117,6 +2206,32 @@ export default function App() {
     () => filteredTransactions.slice(0, visibleFeedCount),
     [filteredTransactions, visibleFeedCount]
   );
+
+  const filteredNewsArticles = useMemo(() => {
+    const q = newsSearch.trim().toLowerCase();
+    return newsArticles.filter((art) => {
+      if (newsCategory !== 'all' && art.category !== newsCategory) return false;
+      if (newsSourceFilter !== 'ALL' && art.source !== newsSourceFilter) return false;
+      if (newsMyTeamsOnly && savedMyTeams.length > 0) {
+        if (!Array.isArray(art.teams) || !art.teams.some((t) => savedMyTeams.includes(t))) {
+          return false;
+        }
+      }
+      if (q) {
+        const hay = `${art.title} ${art.summary || ''} ${art.source} ${(art.teams || []).join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [newsArticles, newsCategory, newsSourceFilter, newsSearch, newsMyTeamsOnly, savedMyTeams]);
+
+  const newsCategoryCounts = useMemo(() => {
+    const counts = { all: newsArticles.length, lockout: 0, signings: 0, trades: 0, injuries: 0, league: 0 };
+    for (const a of newsArticles) {
+      if (counts[a.category] !== undefined) counts[a.category] += 1;
+    }
+    return counts;
+  }, [newsArticles]);
 
   const groupedTransactions = useMemo(() => {
     if (feedSort === 'biggestDeals') {
@@ -2478,9 +2593,10 @@ export default function App() {
             onChange={switchMainTab}
             options={[
               { id: 'feed', label: 'Live Feed' },
+              { id: 'news', label: 'News' },
               { id: 'freeAgents', label: `Free Agents (${effectiveSidebarFreeAgents.length || freeAgents.length})` },
-              { id: 'scoresStandings', label: 'Scores & Standings' },
-              { id: 'leaders', label: 'League Leaders' },
+              { id: 'scoresStandings', label: 'Scores' },
+              { id: 'leaders', label: 'Leaders' },
               { id: 'teamHub', label: 'Team Hub' },
               { id: 'leaderboard', label: 'Team Stats' },
             ]}
@@ -4468,7 +4584,7 @@ export default function App() {
                     const isNew = new Date(tx.reported_at).getTime() > lastVisit;
                     const stale = isStaleRumor(tx);
                     const cleanHeadline = decodeHtml(tx.headline);
-                    const cleanNotes = decodeHtml(tx.contract_notes);
+                    const cleanNotes = cleanContractNote(tx.contract_notes);
                     const effType = getEffectiveMoveType(tx);
                     const isWatchlisted = tx.player_id && watchlistIds.includes(tx.player_id);
                     const isFeedPlayerPinned = tx.player_id && pinnedPlayerIdSet.has(Number(tx.player_id));
@@ -4723,7 +4839,10 @@ export default function App() {
                                   <div className="flex flex-wrap items-center gap-2">
                                     <button
                                       type="button"
-                                      onClick={() => openTeamHub(destTeam.abbr)}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openTeamHub(destTeam.abbr);
+                                      }}
                                       className="px-2 py-0.5 rounded text-xs font-black shrink-0 hover:opacity-85 transition shadow-sm"
                                       style={getTeamBadgeStyle(destTeam.color)}
                                       title={`View ${destTeam.name} Hub`}
@@ -4769,7 +4888,10 @@ export default function App() {
                                       {tx.player_id && (
                                         <button
                                           type="button"
-                                          onClick={() => openPlayerModal(tx.player_id, tx.player_name, destTeam.abbr)}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            openPlayerModal(tx.player_id, tx.player_name, destTeam.abbr);
+                                          }}
                                           className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-500 hover:underline"
                                         >
                                           <BarChart3 className="w-3 h-3" /> Stats
@@ -5037,6 +5159,447 @@ export default function App() {
             </aside>
           </div>
         )}
+
+
+        {activeTab === 'news' && (() => {
+          const NEWS_CAT_META = {
+            lockout: {
+              label: 'Lockout & CBA',
+              badge: 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30',
+            },
+            signings: {
+              label: 'Signings & FA',
+              badge: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30',
+            },
+            trades: {
+              label: 'Trades & Rumors',
+              badge: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30',
+            },
+            injuries: {
+              label: 'Injuries & Roster',
+              badge: 'bg-purple-500/15 text-purple-600 dark:text-purple-300 border border-purple-500/30',
+            },
+            league: {
+              label: 'League News',
+              badge: 'bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300',
+            },
+          };
+
+          const hasNewsFilters = Boolean(
+            newsCategory !== 'all' || newsSourceFilter !== 'ALL' || newsSearch.trim() || newsMyTeamsOnly
+          );
+          const featuredArticle = !hasNewsFilters ? filteredNewsArticles[0] || null : null;
+          const gridArticles = featuredArticle
+            ? filteredNewsArticles.slice(1, visibleNewsCount + 1)
+            : filteredNewsArticles.slice(0, visibleNewsCount);
+          const totalRemaining = filteredNewsArticles.length - (featuredArticle ? gridArticles.length + 1 : gridArticles.length);
+
+          return (
+            <div className="space-y-4">
+              {/* Top News Filter & Search Header */}
+              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-xl font-extrabold flex items-center gap-2">
+                      <Newspaper className="w-5 h-5 text-sky-500" />
+                      <span>MLB News &amp; Lockout Wire</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Live headlines from MLB Trade Rumors, ESPN, MLB.com, CBS Sports &amp; Yahoo Sports
+                      {newsFetchedAt ? ` • Updated ${formatRelativeCardTime(newsFetchedAt)}` : ''}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {savedMyTeams.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setNewsMyTeamsOnly((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                          newsMyTeamsOnly
+                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-600 dark:text-amber-300'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-amber-500/50'
+                        }`}
+                      >
+                        <Star className={`w-3.5 h-3.5 ${newsMyTeamsOnly ? 'fill-current' : ''}`} />
+                        <span>My Teams ({savedMyTeams.length})</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => fetchNews(true)}
+                      disabled={loadingNews}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white shadow-sm disabled:opacity-60 transition"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${loadingNews ? 'animate-spin' : ''}`} />
+                      <span>{loadingNews ? 'Refreshing...' : 'Refresh News'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 min-w-[200px] max-w-md">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={newsSearch}
+                      onChange={(e) => setNewsSearch(e.target.value)}
+                      placeholder="Search headlines, lockout updates, teams, or players..."
+                      className="w-full pl-8 pr-8 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    />
+                    {newsSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setNewsSearch('')}
+                        aria-label="Clear news search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  {newsSources.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {['ALL', ...newsSources].map((src) => {
+                        const active = newsSourceFilter === src;
+                        return (
+                          <button
+                            key={src}
+                            type="button"
+                            onClick={() => setNewsSourceFilter(src)}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition ${
+                              active
+                                ? 'bg-sky-600 text-white border-transparent shadow-sm'
+                                : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-sky-500/50'
+                            }`}
+                          >
+                            {src === 'ALL' ? 'All Sources' : src}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <SlidingSegmented
+                  variant="underline"
+                  value={newsCategory}
+                  onChange={setNewsCategory}
+                  options={[
+                    { id: 'all', label: `All News (${newsCategoryCounts.all})` },
+                    { id: 'lockout', label: `Lockout & CBA (${newsCategoryCounts.lockout})` },
+                    { id: 'signings', label: `Signings & FA (${newsCategoryCounts.signings})` },
+                    { id: 'trades', label: `Trades & Rumors (${newsCategoryCounts.trades})` },
+                    { id: 'injuries', label: `Injuries & Roster (${newsCategoryCounts.injuries})` },
+                    { id: 'league', label: `League News (${newsCategoryCounts.league})` },
+                  ]}
+                />
+
+                {!loadingNews && newsArticles.length > 0 && (
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                      Showing <strong className="text-slate-800 dark:text-slate-100">{filteredNewsArticles.length}</strong> of {newsArticles.length} stories
+                    </span>
+                    {hasNewsFilters && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewsCategory('all');
+                          setNewsSourceFilter('ALL');
+                          setNewsSearch('');
+                          setNewsMyTeamsOnly(false);
+                        }}
+                        className="text-[11px] font-extrabold text-rose-500 hover:underline"
+                      >
+                        Reset Filters
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {loadingNews && newsArticles.length === 0 ? (
+                <CardsGridSkeleton count={6} label="Pulling live MLB headlines across 5 outlets" />
+              ) : newsError && newsArticles.length === 0 ? (
+                <div className="p-10 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center space-y-3">
+                  <p className="text-sm font-semibold text-slate-500 dark:text-slate-400">
+                    Unable to load MLB news right now ({newsError}).
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => fetchNews(true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Retry</span>
+                  </button>
+                </div>
+              ) : filteredNewsArticles.length === 0 ? (
+                <div className="py-14 px-4 rounded-lg border border-dashed border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-900 text-center space-y-2">
+                  <p className="text-sm font-bold text-slate-600 dark:text-slate-300">
+                    No news articles match your current filters.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewsCategory('all');
+                      setNewsSourceFilter('ALL');
+                      setNewsSearch('');
+                      setNewsMyTeamsOnly(false);
+                    }}
+                    className="text-xs font-bold text-sky-500 hover:underline"
+                  >
+                    Show all stories
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {/* Featured Top Story */}
+                  {featuredArticle && (() => {
+                    const catInfo = NEWS_CAT_META[featuredArticle.category] || NEWS_CAT_META.league;
+                    return (
+                      <a
+                        href={featuredArticle.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="group block rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-500/50 shadow-sm overflow-hidden transition"
+                      >
+                        <div className={`grid grid-cols-1 ${featuredArticle.imageUrl ? 'md:grid-cols-12' : ''}`}>
+                          {featuredArticle.imageUrl && (
+                            <div className="md:col-span-5 bg-slate-950 overflow-hidden max-h-64 md:max-h-none">
+                              <img
+                                src={featuredArticle.imageUrl}
+                                alt={featuredArticle.title}
+                                loading="lazy"
+                                onError={(e) => {
+                                  e.currentTarget.parentElement.style.display = 'none';
+                                }}
+                                className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                              />
+                            </div>
+                          )}
+                          <div className={`${featuredArticle.imageUrl ? 'md:col-span-7' : ''} p-5 flex flex-col justify-between gap-3`}>
+                            <div className="space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-red-600 text-white">
+                                    Latest Story
+                                  </span>
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${catInfo.badge}`}>
+                                    {catInfo.label}
+                                  </span>
+                                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                                    {featuredArticle.source}
+                                  </span>
+                                </div>
+                                <span
+                                  className="text-[11px] font-semibold text-slate-400"
+                                  title={formatSafeCardDate(featuredArticle.publishedAt)}
+                                >
+                                  {formatRelativeCardTime(featuredArticle.publishedAt)}
+                                </span>
+                              </div>
+
+                              <h3 className="text-lg sm:text-xl font-extrabold leading-snug group-hover:text-sky-500 transition">
+                                {featuredArticle.title}
+                              </h3>
+
+                              {featuredArticle.summary && (
+                                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-3">
+                                  {featuredArticle.summary}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800/80">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {(featuredArticle.teams || []).map((abbr) => {
+                                  const t = getTeamInfo(abbr);
+                                  return (
+                                    <button
+                                      key={abbr}
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        openTeamHub(abbr);
+                                      }}
+                                      className="px-2 py-0.5 rounded text-[10px] font-black shadow-sm hover:opacity-85 transition"
+                                      style={getTeamBadgeStyle(t.color)}
+                                      title={`Open ${t.name} Hub`}
+                                    >
+                                      {abbr}
+                                    </button>
+                                  );
+                                })}
+                                {featuredArticle.author && (
+                                  <span className="text-[11px] text-slate-400 font-medium">
+                                    By {featuredArticle.author}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    copyNewsUrl(featuredArticle, e);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold text-slate-400 hover:text-sky-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                                  title="Copy article link"
+                                >
+                                  {copiedNewsId === featuredArticle.id ? (
+                                    <Check className="w-3 h-3 text-emerald-500" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                  <span>{copiedNewsId === featuredArticle.id ? 'Copied' : 'Copy'}</span>
+                                </button>
+                                <span className="inline-flex items-center gap-1 text-xs font-bold text-sky-500">
+                                  <span>Read Article</span>
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </a>
+                    );
+                  })()}
+
+                  {/* News Cards Grid */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    {gridArticles.map((art) => {
+                      const catInfo = NEWS_CAT_META[art.category] || NEWS_CAT_META.league;
+                      return (
+                        <a
+                          key={art.id}
+                          href={art.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="group flex flex-col justify-between p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-500/50 shadow-sm transition gap-3"
+                        >
+                          <div className="flex items-start gap-3.5">
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${catInfo.badge}`}>
+                                  {catInfo.label}
+                                </span>
+                                <span className="font-bold text-slate-500 dark:text-slate-400">
+                                  {art.source}
+                                </span>
+                                <span className="text-slate-400">•</span>
+                                <span
+                                  className="text-slate-400"
+                                  title={formatSafeCardDate(art.publishedAt)}
+                                >
+                                  {formatRelativeCardTime(art.publishedAt)}
+                                </span>
+                              </div>
+
+                              <h3 className="font-bold text-sm sm:text-[15px] leading-snug group-hover:text-sky-500 transition">
+                                {art.title}
+                              </h3>
+
+                              {art.summary && (
+                                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed line-clamp-2">
+                                  {art.summary}
+                                </p>
+                              )}
+                            </div>
+
+                            {art.imageUrl && (
+                              <div className="w-20 h-20 sm:w-24 sm:h-20 rounded-md overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 border border-slate-200/70 dark:border-slate-700/60">
+                                <img
+                                  src={art.imageUrl}
+                                  alt=""
+                                  loading="lazy"
+                                  onError={(e) => {
+                                    e.currentTarget.parentElement.style.display = 'none';
+                                  }}
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1">
+                              {(art.teams || []).map((abbr) => {
+                                const t = getTeamInfo(abbr);
+                                return (
+                                  <button
+                                    key={abbr}
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      openTeamHub(abbr);
+                                    }}
+                                    className="px-1.5 py-0.5 rounded text-[10px] font-black shadow-sm hover:opacity-85 transition"
+                                    style={getTeamBadgeStyle(t.color)}
+                                    title={`Open ${t.name} Hub`}
+                                  >
+                                    {abbr}
+                                  </button>
+                                );
+                              })}
+                              {art.teams?.length === 0 && art.author && (
+                                <span className="text-[11px] text-slate-400 truncate max-w-[160px]">
+                                  By {art.author}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  copyNewsUrl(art, e);
+                                }}
+                                title={copiedNewsId === art.id ? 'Copied link!' : 'Copy article link'}
+                                aria-label="Copy article link"
+                                className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-sky-500 transition"
+                              >
+                                {copiedNewsId === art.id ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-400 group-hover:text-sky-500 transition">
+                                <span>Read</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </span>
+                            </div>
+                          </div>
+                        </a>
+                      );
+                    })}
+                  </div>
+
+                  {totalRemaining > 0 && (
+                    <div className="pt-2 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleNewsCount((c) => c + 24)}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs sm:text-sm font-bold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-sky-500 hover:text-sky-500 shadow-sm transition"
+                      >
+                        <span>
+                          Load More Stories ({Math.min(24, totalRemaining)} of {totalRemaining} remaining)
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {activeTab === 'freeAgents' && (
           <div className="space-y-4">
@@ -5385,9 +5948,11 @@ export default function App() {
                     const isFinal = g.abstractState === 'Final';
                     const awayWon = isFinal && (g.away.score ?? 0) > (g.home.score ?? 0);
                     const homeWon = isFinal && (g.home.score ?? 0) > (g.away.score ?? 0);
-                    const startTime = g.gameDate
-                      ? new Date(g.gameDate).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-                      : g.status;
+                    const parsedGameDt = g.gameDate ? new Date(g.gameDate) : null;
+                    const startTime =
+                      parsedGameDt && !Number.isNaN(parsedGameDt.getTime())
+                        ? parsedGameDt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+                        : g.status;
 
                     return (
                       <div
@@ -6950,16 +7515,20 @@ export default function App() {
         </div>
       </footer>
 
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur grid grid-cols-6 py-2">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur grid grid-cols-7 py-2">
         {!selectedPlayer && !compareOpen && !profileOpen && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 left-0 h-0.5 w-1/6 bg-sky-500 rounded-full hst-sliding-pill"
-            style={{ transform: `translateX(${Math.max(0, MAIN_TAB_ORDER.indexOf(activeTab)) * 100}%)` }}
+            className="pointer-events-none absolute top-0 left-0 h-0.5 bg-sky-500 rounded-full hst-sliding-pill"
+            style={{
+              width: `${100 / MAIN_TAB_ORDER.length}%`,
+              transform: `translateX(${Math.max(0, MAIN_TAB_ORDER.indexOf(activeTab)) * 100}%)`,
+            }}
           />
         )}
         {[
           { id: 'feed', label: 'Feed', icon: Flame },
+          { id: 'news', label: 'News', icon: Newspaper },
           { id: 'freeAgents', label: 'Agents', icon: Users },
           { id: 'scoresStandings', label: 'Scores', icon: Calendar },
           { id: 'leaders', label: 'Leaders', icon: Award },
