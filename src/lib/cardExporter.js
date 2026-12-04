@@ -11,16 +11,14 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-async function loadPlayerHeadshot(playerId) {
+async function loadPlayerHeadshot(playerId, playerName = '') {
   const numericId = Number(playerId);
   if (!Number.isInteger(numericId) || numericId <= 0) return null;
-  const primary = await loadCorsImage(
-    `https://img.mlbstatic.com/mlb-photos/image/upload/w_320,q_auto:best/v1/people/${numericId}/headshot/67/current`
-  );
-  if (primary) return primary;
-  return loadCorsImage(
-    `https://img.mlbstatic.com/mlb-photos/image/upload/w_320,q_auto:best/v1/people/${numericId}/headshot/milb/current`
-  );
+  const cleanName = String(playerName || '').trim();
+  const proxyUrl = `/api/player?photo=1&proxy=1&id=${numericId}&w=320${
+    cleanName ? `&name=${encodeURIComponent(cleanName)}` : ''
+  }`;
+  return loadCorsImage(proxyUrl, 4500);
 }
 
 function loadCorsImage(url, timeoutMs = 2500) {
@@ -202,7 +200,7 @@ export async function exportPlayerCardPng({
   ctx.restore();
 
   // Attempt CORS-safe official headshot load (MLB -> MiLB fallback)
-  const avatarImg = await loadPlayerHeadshot(playerStats.id);
+  const avatarImg = await loadPlayerHeadshot(playerStats.id, playerStats.fullName);
   const initials = (playerStats.fullName || 'ML')
     .split(' ')
     .map((w) => w[0])
@@ -443,8 +441,8 @@ export async function exportCompareCardPng({
   ctx.fillRect(0, 0, W, heroH);
 
   const [imgA, imgB] = await Promise.all([
-    loadPlayerHeadshot(playerA.id),
-    loadPlayerHeadshot(playerB.id),
+    loadPlayerHeadshot(playerA.id, playerA.fullName),
+    loadPlayerHeadshot(playerB.id, playerB.fullName),
   ]);
 
   const initA = (playerA.fullName || 'A').split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
