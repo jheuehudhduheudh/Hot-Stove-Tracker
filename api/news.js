@@ -1,5 +1,6 @@
 // Live MLB News Aggregator — MLB Trade Rumors, ESPN, MLB.com, CBS Sports & Yahoo Sports
-// Cached on Vercel Edge CDN for 3 minutes (stale-while-revalidate 10 minutes).
+// Automatically transitions from Lockout/CBA coverage to Free Agency, Spring Training,
+// Regular Season, Trade Deadline, and Postseason as live headlines update.
 
 const NEWS_FEEDS = [
   { url: 'https://www.mlbtraderumors.com/feed', source: 'MLB Trade Rumors' },
@@ -106,6 +107,14 @@ function extractXmlTag(block, tagName) {
   return block.match(plainRe)?.[1] || '';
 }
 
+function extractLinkUrl(block) {
+  const tagLink = decodeHtml(extractXmlTag(block, 'link')).trim();
+  if (/^https?:\/\//i.test(tagLink)) return tagLink;
+  // Support Atom <link rel="alternate" href="..." />
+  const atomHref = block.match(/<link\b[^>]*\bhref=["'](https?:\/\/[^"']+)["'][^>]*>/i)?.[1];
+  return atomHref ? atomHref.replace(/&amp;/g, '&').trim() : '';
+}
+
 function extractImageUrl(block, rawDesc, rawContent) {
   const candidates = [];
   const mediaMatches = block.matchAll(/<(?:media:content|media:thumbnail|enclosure)\b[^>]*\burl=["']([^"']+)["'][^>]*>/gi);
@@ -119,10 +128,15 @@ function extractImageUrl(block, rawDesc, rawContent) {
   }
 
   for (const raw of candidates) {
-    const u = String(raw || '').replace(/&amp;/g, '&').trim();
+    let u = String(raw || '').replace(/&amp;/g, '&').trim();
+    if (u.startsWith('//')) u = `https:${u}`;
     if (!/^https?:\/\//i.test(u)) continue;
     if (/(?:pixel|tracker|1x1|gravatar|avatar|spacer|feedburner|doubleclick|scorecardresearch|blank\.gif)/i.test(u)) {
       continue;
+    }
+    // Avoid mixed-content blocking on HTTPS sites
+    if (u.startsWith('http://')) {
+      u = `https://${u.slice(7)}`;
     }
     return u;
   }
@@ -159,7 +173,10 @@ function classifyArticle(title, summary) {
 function safeIso(val) {
   if (!val) return null;
   const d = new Date(val);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  if (Number.isNaN(d.getTime())) return null;
+  // Reject bogus future dates >24h ahead so clock-skewed feeds can't pin stale items to #1
+  if (d.getTime() > Date.now() + 24 * 60 * 60 * 1000) return null;
+  return d.toISOString();
 }
 
 function normalizeTitleKey(title) {
@@ -172,16 +189,25 @@ function normalizeTitleKey(title) {
 
 function parseFeedXml(xml, source) {
   const articles = [];
-  const itemBlocks = String(xml || '').match(/<item\b[\s\S]*?<\/item>/gi) || [];
+  const rawXml = String(xml || '');
+  const rssItems = rawXml.match(/<item\b[\s\S]*?<\/item>/gi) || [];
+  const atomEntries = rssItems.length > 0 ? [] : rawXml.match(/<entry\b[\s\S]*?<\/entry>/gi) || [];
+  const itemBlocks = rssItems.length > 0 ? rssItems : atomEntries;
 
   for (const block of itemBlocks.slice(0, 28)) {
     const rawTitle = extractXmlTag(block, 'title');
-    const rawDesc = extractXmlTag(block, 'description');
-    const rawContent = extractXmlTag(block, 'content:encoded');
-    const link = decodeHtml(extractXmlTag(block, 'link')).trim();
-    const pubDate = decodeHtml(extractXmlTag(block, 'pubDate')).trim();
+    const rawDesc = extractXmlTag(block, 'description') || extractXmlTag(block, 'summary');
+    const rawContent = extractXmlTag(block, 'content:encoded') || extractXmlTag(block, 'content');
+    const link = extractLinkUrl(block);
+    const pubDate = decodeHtml(
+      extractXmlTag(block, 'pubDate') ||
+        extractXmlTag(block, 'published') ||
+        extractXmlTag(block, 'updated')
+    ).trim();
     const author = decodeHtml(
-      extractXmlTag(block, 'dc:creator') || extractXmlTag(block, 'author')
+      extractXmlTag(block, 'dc:creator') ||
+        extractXmlTag(block, 'author') ||
+        extractXmlTag(block, 'name')
     ).trim();
 
     const title = decodeHtml(rawTitle);
@@ -193,7 +219,8 @@ function parseFeedXml(xml, source) {
     const summary =
       rawSummary.length > 220 ? `${rawSummary.slice(0, 217).trim()}...` : rawSummary;
 
-    const publishedAt = safeIso(pubDate) || new Date().toISOString();
+    // Keep null when pubDate is missing so undated promo items never hijack #1 Latest Story
+    const publishedAt = safeIso(pubDate);
     const imageUrl = extractImageUrl(block, rawDesc, rawContent);
     const teams = detectTeams(`${title} ${summary.slice(0, 140)}`);
     const category = classifyArticle(title, summary);
@@ -221,14 +248,17 @@ async function fetchFeedSafe({ url, source }) {
   try {
     const res = await fetch(url, {
       signal: ctrl.signal,
+      cache: 'no-store',
       headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; HotStoveTracker/3.2; +https://github.com/Hot-Stove-Tracker)',
-        Accept: 'application/rss+xml, application/xml, text/xml, */*',
+        'User-Agent': 'Mozilla/5.0 (compatible; HotStoveTracker/3.3; +https://github.com/Hot-Stove-Tracker)',
+        Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*',
       },
     });
     if (!res.ok) return { source, ok: false, articles: [] };
     const xml = await res.text();
-    if (!xml || !xml.includes('<item')) return { source, ok: false, articles: [] };
+    if (!xml || (!xml.includes('<item') && !xml.includes('<entry'))) {
+      return { source, ok: false, articles: [] };
+    }
     return { source, ok: true, articles: parseFeedXml(xml, source) };
   } catch {
     return { source, ok: false, articles: [] };
@@ -238,7 +268,11 @@ async function fetchFeedSafe({ url, source }) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Cache-Control', 'public, s-maxage=180, stale-while-revalidate=600');
+  const forceRefresh = req.query?.force === '1';
+  res.setHeader(
+    'Cache-Control',
+    forceRefresh ? 'no-store' : 'public, s-maxage=180, stale-while-revalidate=600'
+  );
 
   try {
     const results = await Promise.all(NEWS_FEEDS.map(fetchFeedSafe));
@@ -259,14 +293,19 @@ export default async function handler(req, res) {
       }
     }
 
-    merged.sort(
-      (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()
-    );
+    merged.sort((a, b) => {
+      const ta = a.publishedAt ? new Date(a.publishedAt).getTime() : 0;
+      const tb = b.publishedAt ? new Date(b.publishedAt).getTime() : 0;
+      return tb - ta;
+    });
+
+    const lockoutCount = merged.filter((a) => a.category === 'lockout').length;
 
     return res.status(200).json({
       fetchedAt: new Date().toISOString(),
       feedsOk: activeSources.length,
       sources: activeSources,
+      lockoutActive: lockoutCount > 0,
       count: merged.length,
       articles: merged.slice(0, 90),
     });
