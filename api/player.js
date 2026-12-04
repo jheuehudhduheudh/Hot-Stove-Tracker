@@ -356,6 +356,7 @@ const PHOTO_URL_CACHE = new Map(); // key: `${id}:${w}` -> { ts, url: string | n
 const PHOTO_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const BLOCKED_MLB_FP_CACHE = new Map(); // width -> { ts, fingerprints: Array<{ etag, length, headHex, tailHex }>, lockoutDetected: boolean }
 const BLOCKED_FP_TTL_MS = 30 * 60 * 1000;
+let LAST_LOCKOUT_STATE = null;
 
 function stripAccents(str) {
   return String(str || '')
@@ -447,6 +448,12 @@ async function getBlockedMlbFingerprints(width) {
     lockoutDetected = true;
     fingerprints.push(judgeImg.fp);
   }
+
+  if (LAST_LOCKOUT_STATE !== null && LAST_LOCKOUT_STATE !== lockoutDetected) {
+    // Lockout started or ended — flush cached photo URLs so players immediately switch back to MLB headshots
+    PHOTO_URL_CACHE.clear();
+  }
+  LAST_LOCKOUT_STATE = lockoutDetected;
 
   const result = { ts: Date.now(), fingerprints, lockoutDetected };
   BLOCKED_MLB_FP_CACHE.set(width, result);

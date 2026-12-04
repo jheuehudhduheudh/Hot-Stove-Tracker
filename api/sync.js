@@ -348,15 +348,29 @@ function parseMoneyTokenToMillions(numStr, unitStr) {
   return totalMillions;
 }
 
+function stripNoteDatelinePrefix(text) {
+  return String(text || '')
+    .replace(
+      /^(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z.]*\s+\d{1,2}(?:,\s*\d{4})?\s*[:\-–—]\s*|\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?)\s*(?:[A-Z]{2,3}\s*)?[:\-–—]?\s*|\d{1,2}\s*:\s*)+/i,
+      ''
+    )
+    .trim();
+}
+
 function splitIntoSentences(text) {
   const normalized = String(text || '')
-    .replace(/\b(\d{1,2}:\d{2}\s*(?:am|pm)\s*:)/gi, '\n$1 ')
-    .replace(/\s+/g, ' ')
+    .replace(/\b(\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?)\s*:)/gi, '\n$1 ')
+    .replace(/[ \t\r]+/g, ' ')
     .trim();
   if (!normalized) return [];
-  return normalized
+  // Protect common abbreviations (Nov., Dec., a.m., p.m., Jr., Sr., St.) from false sentence splits
+  const protectedText = normalized.replace(
+    /\b(Jan|Feb|Mar|Apr|Aug|Sep|Sept|Oct|Nov|Dec|Jr|Sr|St|Mr|Ms|Dr|No|vs|a\.m|p\.m)\./gi,
+    '$1<DOT>'
+  );
+  return protectedText
     .split(/(?:(?<=[.!?])\s+(?=[A-Z0-9"“])|\n+)/)
-    .map((s) => s.trim())
+    .map((s) => s.replace(/<DOT>/g, '.').trim())
     .filter(Boolean);
 }
 
@@ -496,7 +510,7 @@ function extractCleanStandaloneMoney(text) {
 
 function pickBestContractNote(title, description, bodyText, playerName = '') {
   const sentences = splitIntoSentences(bodyText.slice(0, 4500)).map((s) =>
-    s.replace(/^\d{1,2}:\d{2}\s*(?:am|pm)\s*:\s*/i, '').trim()
+    stripNoteDatelinePrefix(s)
   );
   const ownedSentences = sentences.filter(
     (s, idx) => s.length >= 25 && isSentenceOwnedBySubject(s, playerName, idx)
@@ -517,9 +531,7 @@ function pickBestContractNote(title, description, bodyText, playerName = '') {
       : ownedSentences[0];
   }
 
-  const fallback = String(description || bodyText || '')
-    .replace(/^\d{1,2}:\d{2}\s*(?:am|pm)\s*:\s*/i, '')
-    .trim();
+  const fallback = stripNoteDatelinePrefix(String(description || bodyText || ''));
   if (!fallback || NON_DEAL_SENTENCE_RE.test(fallback)) return null;
   return fallback.length > 180 ? `${fallback.slice(0, 180).trim()}...` : fallback;
 }
