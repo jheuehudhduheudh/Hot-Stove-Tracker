@@ -11,6 +11,19 @@ const MLB_TEAM_ID_TO_ABBR = {
 const SAVANT_CACHE = new Map();
 const SAVANT_TTL_MS = 6 * 60 * 60 * 1000;
 
+async function fetchWithTimeout(url, timeoutMs = 4500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'HotStoveTracker/2.9' },
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function parseCsv(text) {
   const lines = (text || '').trim().split(/\r?\n/);
   if (lines.length < 2) return [];
@@ -297,7 +310,7 @@ async function handleSearch(q, res) {
 
   try {
     const url = `https://statsapi.mlb.com/api/v1/people/search?names=${encodeURIComponent(trimmed)}&hydrate=currentTeam`;
-    const r = await fetch(url);
+    const r = await fetchWithTimeout(url, 4000);
     if (!r.ok) {
       return res.status(r.status).json({ error: `MLB search API returned ${r.status}` });
     }
@@ -351,11 +364,13 @@ export default async function handler(req, res) {
 
   try {
     const [personRes, postRes] = await Promise.all([
-      fetch(
-        `https://statsapi.mlb.com/api/v1/people/${playerId}?hydrate=currentTeam,stats(group=[hitting,pitching],type=[yearByYear,career])`
+      fetchWithTimeout(
+        `https://statsapi.mlb.com/api/v1/people/${playerId}?hydrate=currentTeam,stats(group=[hitting,pitching],type=[yearByYear,career])`,
+        4500
       ),
-      fetch(
-        `https://statsapi.mlb.com/api/v1/people/${playerId}/stats?stats=yearByYear,career&group=hitting,pitching&gameType=P`
+      fetchWithTimeout(
+        `https://statsapi.mlb.com/api/v1/people/${playerId}/stats?stats=yearByYear,career&group=hitting,pitching&gameType=P`,
+        4000
       ).catch(() => null),
     ]);
 
@@ -400,8 +415,9 @@ export default async function handler(req, res) {
 
     // Fetch Situational Splits + Baseball Savant Statcast in parallel
     const [splitsRes, savant] = await Promise.all([
-      fetch(
-        `https://statsapi.mlb.com/api/v1/people/${playerId}/stats?stats=statSplits&group=hitting,pitching&season=${requestedSplitsYear}&sitCodes=vl,vr,h,a`
+      fetchWithTimeout(
+        `https://statsapi.mlb.com/api/v1/people/${playerId}/stats?stats=statSplits&group=hitting,pitching&season=${requestedSplitsYear}&sitCodes=vl,vr,h,a`,
+        4000
       ).catch(() => null),
       fetchPlayerSavant(playerId, requestedSavantYear, savantIsPitcher),
     ]);

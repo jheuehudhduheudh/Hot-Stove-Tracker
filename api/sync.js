@@ -993,13 +993,21 @@ export default async function handler(req, res) {
     // Kick off RSS reported-deals fetch in parallel with official MLB Stats API transactions
     const reportedDealsPromise = fetchReportedContractDeals();
 
-    const mlbRes = await fetch(
-      `https://statsapi.mlb.com/api/v1/transactions?teamId=${ALL_MLB_TEAM_IDS}&startDate=${fmt(start)}&endDate=${fmt(end)}`,
-      {
-        cache: 'no-store',
-        headers: { 'User-Agent': 'HotStoveTracker/2.4' },
-      }
-    );
+    const mlbCtrl = new AbortController();
+    const mlbTimer = setTimeout(() => mlbCtrl.abort(), 6500);
+    let mlbRes;
+    try {
+      mlbRes = await fetch(
+        `https://statsapi.mlb.com/api/v1/transactions?teamId=${ALL_MLB_TEAM_IDS}&startDate=${fmt(start)}&endDate=${fmt(end)}`,
+        {
+          signal: mlbCtrl.signal,
+          cache: 'no-store',
+          headers: { 'User-Agent': 'HotStoveTracker/2.9' },
+        }
+      );
+    } finally {
+      clearTimeout(mlbTimer);
+    }
 
     if (!mlbRes.ok) {
       return res.status(502).json({
