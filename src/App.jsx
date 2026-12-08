@@ -293,14 +293,30 @@ function formatExactMillionsTooltip(val) {
 }
 
 function cleanContractNote(raw) {
-  const decoded = decodeHtml(raw);
-  if (!decoded) return '';
-  return decoded
+  let out = decodeHtml(raw);
+  if (!out) return '';
+  // Strip broken half-quote fragment at start (e.g. `We're excited..." Nov. 28: The Mets...`)
+  const halfQuoteMatch = out.match(/^[^"“]{8,180}["”]\s+([A-Z])/);
+  if (halfQuoteMatch) {
+    out = out.slice(halfQuoteMatch[0].length - 1).trim();
+  }
+  return out
     .replace(
       /^(?:(?:TODAY|YESTERDAY|UPDATED?|BREAKING|EARLIER)\s*[:\-–—]\s*|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z.]*\s+\d{1,2}(?:,\s*(?:\d{4}|\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?)))?\s*[:\-–—]\s*|\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?)\s*(?:[A-Z]{2,3}\s*)?[:\-–—]?\s*|\d{1,2}\s*:\s*)+/i,
       ''
     )
+    .replace(/^\d{1,2}\s+(?=[A-Z][a-z])/, '')
     .trim();
+}
+
+function formatSourceLabel(sourceName, status) {
+  const s = String(sourceName || '').trim();
+  if (!s) return '';
+  // Remove redundant "(Reported)" when the card already displays a REPORTED badge
+  if (status === 'REPORTED') {
+    return s.replace(/\s*\(Reported\)\s*$/i, '').trim();
+  }
+  return s;
 }
 
 const MOVE_TYPE_LABELS = {
@@ -1138,6 +1154,15 @@ export default function App() {
   const [bigDealsOnly, setBigDealsOnly] = useState(false);
   const [copiedTxId, setCopiedTxId] = useState(null);
   const [visibleFeedCount, setVisibleFeedCount] = useState(40);
+  const [compactFeed, setCompactFeed] = useState(() => {
+    try {
+      return localStorage.getItem('hst_compact_feed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef(null);
 
   // MLB News Tab state
   const [newsArticles, setNewsArticles] = useState([]);
@@ -1910,17 +1935,26 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [playerSearchOpen, selectedGamePk, mobileFilterOpen, teamMenuOpen, selectedPlayer, compareOpen, comparePickSlot, profileOpen]);
 
-  // Close desktop Team Filter dropdown when clicking outside
   useEffect(() => {
-    if (!teamMenuOpen) return;
+    try {
+      localStorage.setItem('hst_compact_feed', compactFeed ? '1' : '0');
+    } catch {}
+  }, [compactFeed]);
+
+  // Close desktop Team Filter & Export dropdowns when clicking outside
+  useEffect(() => {
+    if (!teamMenuOpen && !exportMenuOpen) return;
     const onDocMouseDown = (e) => {
-      if (teamMenuRef.current && !teamMenuRef.current.contains(e.target)) {
+      if (teamMenuOpen && teamMenuRef.current && !teamMenuRef.current.contains(e.target)) {
         setTeamMenuOpen(false);
+      }
+      if (exportMenuOpen && exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
+        setExportMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onDocMouseDown);
     return () => document.removeEventListener('mousedown', onDocMouseDown);
-  }, [teamMenuOpen]);
+  }, [teamMenuOpen, exportMenuOpen]);
 
   // Auto-dismiss sync toast banner cleanly after 5 seconds
   useEffect(() => {
@@ -4234,16 +4268,17 @@ export default function App() {
         {activeTab === 'feed' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <div className="lg:col-span-8 xl:col-span-9 space-y-4">
-              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3 shadow-sm">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative flex-1 min-w-[200px]">
-                    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <div className="p-3.5 sm:p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5 shadow-sm">
+                {/* Row 1: Single-line Search + Compact Filter Controls */}
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  <div className="relative flex-1 min-w-[180px]">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Search player, team, or contract..."
-                      className="w-full pl-9 pr-8 py-2 rounded-lg text-sm border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      className="w-full pl-8 pr-8 py-1.5 rounded-lg text-xs sm:text-sm border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-sky-500"
                     />
                     {searchQuery && (
                       <button
@@ -4258,8 +4293,9 @@ export default function App() {
                   </div>
 
                   <button
+                    type="button"
                     onClick={toggleMyTeamsQuickFilter}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-bold border transition ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold border transition whitespace-nowrap ${
                       myTeamsOnlyActive && savedMyTeams.length > 0
                         ? 'bg-amber-500/15 border-amber-500/40 text-amber-600 dark:text-amber-300'
                         : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-amber-500/50'
@@ -4267,7 +4303,7 @@ export default function App() {
                   >
                     <Star className={`w-3.5 h-3.5 ${myTeamsOnlyActive && savedMyTeams.length > 0 ? 'fill-current' : ''}`} />
                     <span>
-                      {savedMyTeams.length > 0 ? `My Teams (${savedMyTeams.length})` : 'Set My Teams'}
+                      {savedMyTeams.length > 0 ? `My Teams (${savedMyTeams.length})` : 'My Teams'}
                     </span>
                   </button>
 
@@ -4276,7 +4312,7 @@ export default function App() {
                       type="button"
                       onClick={() => setPinnedOnlyFeed((p) => !p)}
                       title="Show only moves involving your pinned players"
-                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-bold border transition ${
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold border transition whitespace-nowrap ${
                         pinnedOnlyFeed
                           ? 'bg-red-500/15 border-red-500/40 text-red-600 dark:text-red-400'
                           : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-red-500/50'
@@ -4291,22 +4327,22 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setTeamMenuOpen(!teamMenuOpen)}
-                      className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold border bg-slate-50 dark:bg-slate-950 transition ${
-                        teamMenuOpen
-                          ? 'border-sky-500 ring-2 ring-sky-500/20'
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border bg-slate-50 dark:bg-slate-950 transition whitespace-nowrap ${
+                        teamMenuOpen || selectedTeams.length > 0
+                          ? 'border-sky-500 ring-1 ring-sky-500/20'
                           : 'border-slate-200 dark:border-slate-800 hover:border-sky-500'
                       }`}
                     >
-                      <Filter className="w-4 h-4 text-sky-500" />
+                      <Filter className="w-3.5 h-3.5 text-sky-500" />
                       <span>
                         {selectedTeams.length === 0
-                          ? 'All 30 Teams'
+                          ? 'All Teams'
                           : `Teams (${selectedTeams.length})`}
                       </span>
                     </button>
 
                     {teamMenuOpen && (
-                      <div className="absolute right-0 mt-2 w-[min(430px,calc(100vw-2rem))] p-4 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 shadow-2xl z-40 animate-pop-in space-y-3">
+                      <div className="absolute right-0 mt-2 w-[min(430px,calc(100vw-2rem))] p-4 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 shadow-2xl z-40 animate-pop-in space-y-3">
                         <div className="flex items-center justify-between gap-2">
                           <div>
                             <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -4333,36 +4369,30 @@ export default function App() {
                               key={div}
                               type="button"
                               onClick={() => selectDivision(div)}
-                              className="px-2 py-1 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-sky-500 hover:text-white transition"
+                              className="px-2 py-1 rounded-md text-[11px] font-bold bg-slate-100 dark:bg-slate-800 hover:bg-sky-600 hover:text-white transition"
                             >
                               {div}
                             </button>
                           ))}
                         </div>
 
-                        <div className="grid grid-cols-5 gap-1.5 max-h-56 overflow-y-auto pr-0.5">
+                        <div className="grid grid-cols-6 gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
                           {MLB_TEAMS.map((t) => {
                             const active = selectedTeams.includes(t.abbr);
-                            const isSaved = savedMyTeams.includes(t.abbr);
                             return (
                               <button
                                 key={t.abbr}
                                 type="button"
                                 onClick={() => toggleTeam(t.abbr)}
-                                title={isSaved ? `${t.name} (in My Teams)` : t.name}
-                                className={`relative px-2 py-1.5 rounded-lg text-xs font-bold border transition ${
+                                title={t.name}
+                                className={`py-1.5 rounded-md text-xs font-extrabold transition ${
                                   active
-                                    ? 'bg-sky-600 text-white border-sky-600'
-                                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-400'
+                                    ? 'ring-2 ring-sky-400 scale-[1.03]'
+                                    : 'bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                                 }`}
+                                style={active ? getTeamBadgeStyle(t.color) : undefined}
                               >
                                 {t.abbr}
-                                {isSaved && (
-                                  <span
-                                    aria-hidden="true"
-                                    className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400"
-                                  />
-                                )}
                               </button>
                             );
                           })}
@@ -4396,12 +4426,13 @@ export default function App() {
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => setMobileFilterOpen(true)}
-                    className="md:hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-semibold border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+                    className="md:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
                   >
-                    <Filter className="w-4 h-4 text-sky-500" />
+                    <Filter className="w-3.5 h-3.5 text-sky-500" />
                     <span>
-                      Filters{selectedTeams.length ? ` (${selectedTeams.length})` : ''}
+                      Teams{selectedTeams.length ? ` (${selectedTeams.length})` : ''}
                     </span>
                   </button>
 
@@ -4409,17 +4440,17 @@ export default function App() {
                     type="button"
                     onClick={() => setBigDealsOnly((b) => !b)}
                     title="Show only signings and extensions worth $10M or more"
-                    className={`inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs sm:text-sm font-bold border transition ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border transition whitespace-nowrap ${
                       bigDealsOnly
                         ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
                         : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-emerald-500/50'
                     }`}
                   >
                     <DollarSign className="w-3.5 h-3.5" />
-                    <span>$10M+ Deals</span>
+                    <span>$10M+</span>
                   </button>
 
-                  <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 cursor-pointer select-none">
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 cursor-pointer select-none whitespace-nowrap">
                     <input
                       type="checkbox"
                       checked={majorLeagueOnly}
@@ -4428,46 +4459,144 @@ export default function App() {
                     />
                     <span>MLB Only</span>
                   </label>
-
-                  <div className="hidden sm:flex items-center gap-1">
-                    <button
-                      onClick={() => exportData('csv')}
-                      title="Export CSV"
-                      className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 hover:border-sky-500"
-                    >
-                      <Download className="w-3.5 h-3.5" /> CSV
-                    </button>
-                    <button
-                      onClick={() => exportData('json')}
-                      title="Export JSON"
-                      className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 hover:border-sky-500"
-                    >
-                      JSON
-                    </button>
-                  </div>
                 </div>
 
-                <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
-                  <SlidingSegmented
-                    variant="underline"
-                    value={typeFilter}
-                    onChange={setTypeFilter}
-                    options={[
-                      { id: 'ALL', label: 'All Moves' },
-                      { id: 'SIGNING', label: 'Signings' },
-                      { id: 'TRADE', label: 'Trades' },
-                      { id: 'EXTENSION', label: 'Extensions' },
-                      { id: 'FREE_AGENCY', label: 'Free Agency' },
-                      { id: 'INJURED_LIST', label: 'Injured List' },
-                      { id: 'CALLUP_OPTION', label: 'Call-Ups / Options' },
-                      { id: 'DFA_WAIVER', label: 'DFAs & Waivers' },
-                    ]}
-                  />
-                  <div className="flex flex-wrap items-center gap-2">
+                {/* Row 2: Move Type Tabs */}
+                <SlidingSegmented
+                  variant="underline"
+                  value={typeFilter}
+                  onChange={setTypeFilter}
+                  options={[
+                    { id: 'ALL', label: 'All Moves' },
+                    { id: 'SIGNING', label: 'Signings' },
+                    { id: 'TRADE', label: 'Trades' },
+                    { id: 'EXTENSION', label: 'Extensions' },
+                    { id: 'FREE_AGENCY', label: 'Free Agency' },
+                    { id: 'INJURED_LIST', label: 'Injured List' },
+                    { id: 'CALLUP_OPTION', label: 'Call-Ups / Options' },
+                    { id: 'DFA_WAIVER', label: 'DFAs & Waivers' },
+                  ]}
+                />
+
+                {/* Row 3: Unified Status, Sort, Density, Export & Result Counter */}
+                <div className="pt-0.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {!loading && transactions.length > 0 && (
+                      <span className="font-semibold text-slate-500 dark:text-slate-400 tabular-nums mr-1">
+                        <strong className="text-slate-800 dark:text-slate-100">{filteredTransactions.length}</strong> of {transactions.length} moves
+                      </span>
+                    )}
+
+                    {searchQuery.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-500/15 text-sky-600 dark:text-sky-300 hover:bg-sky-500/25 transition"
+                      >
+                        <span>&ldquo;{searchQuery.trim()}&rdquo;</span>
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+
+                    {selectedTeams.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedTeams([]);
+                          setMyTeamsOnlyActive(false);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-300 hover:bg-amber-500/25 transition"
+                      >
+                        <span>
+                          Teams: {selectedTeams.length <= 3 ? selectedTeams.join(', ') : `${selectedTeams.length} selected`}
+                        </span>
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+
+                    {statusFilter !== 'ALL' && (
+                      <button
+                        type="button"
+                        onClick={() => setStatusFilter('ALL')}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:opacity-80 transition"
+                      >
+                        <span>{statusFilter === 'OFFICIAL' ? 'Official' : 'Reported'}</span>
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+
+                    {typeFilter !== 'ALL' && (
+                      <button
+                        type="button"
+                        onClick={() => setTypeFilter('ALL')}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-500/15 text-sky-600 dark:text-sky-300 hover:bg-sky-500/25 transition"
+                      >
+                        <span>{MOVE_TYPE_LABELS[typeFilter] || typeFilter}</span>
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+
+                    {pinnedOnlyFeed && (
+                      <button
+                        type="button"
+                        onClick={() => setPinnedOnlyFeed(false)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-500/15 text-red-600 dark:text-red-400 hover:bg-red-500/25 transition"
+                      >
+                        <span>Pinned Only</span>
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+
+                    {bigDealsOnly && (
+                      <button
+                        type="button"
+                        onClick={() => setBigDealsOnly(false)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25 transition"
+                      >
+                        <span>$10M+</span>
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+
+                    {feedSort === 'biggestDeals' && (
+                      <button
+                        type="button"
+                        onClick={() => setFeedSort('newest')}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25 transition"
+                      >
+                        <span>Biggest $</span>
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+
+                    {!majorLeagueOnly && (
+                      <button
+                        type="button"
+                        onClick={() => setMajorLeagueOnly(true)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/25 transition"
+                      >
+                        <span>+ MiLB</span>
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+
+                    {hasActiveFeedFilters && (
+                      <button
+                        type="button"
+                        onClick={resetAllFeedFilters}
+                        className="text-[11px] font-extrabold text-rose-500 hover:underline ml-1"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <SlidingSegmented
                       variant="surface"
                       value={statusFilter}
                       onChange={setStatusFilter}
+                      buttonClassName="!px-2 !py-1 !text-[11px]"
                       options={[
                         { id: 'ALL', label: 'All' },
                         { id: 'OFFICIAL', label: 'Official' },
@@ -4478,127 +4607,62 @@ export default function App() {
                       variant="surface"
                       value={feedSort}
                       onChange={setFeedSort}
+                      buttonClassName="!px-2 !py-1 !text-[11px]"
                       options={[
                         { id: 'newest', label: 'Newest' },
                         { id: 'biggestDeals', label: 'Biggest $' },
                       ]}
                     />
-                  </div>
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => setCompactFeed((c) => !c)}
+                      title={compactFeed ? 'Switch to comfortable card view' : 'Switch to compact density view'}
+                      className={`hidden sm:inline-flex items-center px-2 py-1 rounded-md text-[11px] font-bold border transition ${
+                        compactFeed
+                          ? 'border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400'
+                          : 'border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {compactFeed ? 'Compact' : 'Cozy'}
+                    </button>
 
-                {/* Live Feed Result Counter & Removable Active Filter Chips */}
-                {!loading && transactions.length > 0 && (
-                  <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
-                        Showing <strong className="text-slate-800 dark:text-slate-100">{filteredTransactions.length}</strong> of {transactions.length} moves
-                      </span>
-
-                      {searchQuery.trim() && (
-                        <button
-                          type="button"
-                          onClick={() => setSearchQuery('')}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-500/15 text-sky-600 dark:text-sky-300 hover:bg-sky-500/25 transition"
-                        >
-                          <span>&ldquo;{searchQuery.trim()}&rdquo;</span>
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
-
-                      {selectedTeams.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedTeams([]);
-                            setMyTeamsOnlyActive(false);
-                          }}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-300 hover:bg-amber-500/25 transition"
-                        >
-                          <span>
-                            Teams: {selectedTeams.length <= 3 ? selectedTeams.join(', ') : `${selectedTeams.length} selected`}
-                          </span>
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
-
-                      {statusFilter !== 'ALL' && (
-                        <button
-                          type="button"
-                          onClick={() => setStatusFilter('ALL')}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:opacity-80 transition"
-                        >
-                          <span>Status: {statusFilter === 'OFFICIAL' ? 'Official' : 'Reported'}</span>
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
-
-                      {typeFilter !== 'ALL' && (
-                        <button
-                          type="button"
-                          onClick={() => setTypeFilter('ALL')}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-500/15 text-sky-600 dark:text-sky-300 hover:bg-sky-500/25 transition"
-                        >
-                          <span>{MOVE_TYPE_LABELS[typeFilter] || typeFilter}</span>
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
-
-                      {pinnedOnlyFeed && (
-                        <button
-                          type="button"
-                          onClick={() => setPinnedOnlyFeed(false)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-500/15 text-red-600 dark:text-red-400 hover:bg-red-500/25 transition"
-                        >
-                          <span>Pinned Players Only</span>
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
-
-                      {bigDealsOnly && (
-                        <button
-                          type="button"
-                          onClick={() => setBigDealsOnly(false)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25 transition"
-                        >
-                          <span>$10M+ Deals Only</span>
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
-
-                      {feedSort === 'biggestDeals' && (
-                        <button
-                          type="button"
-                          onClick={() => setFeedSort('newest')}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25 transition"
-                        >
-                          <span>Sorted: Biggest Deals $</span>
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
-
-                      {!majorLeagueOnly && (
-                        <button
-                          type="button"
-                          onClick={() => setMajorLeagueOnly(true)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/25 transition"
-                        >
-                          <span>Including MiLB</span>
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-
-                    {hasActiveFeedFilters && (
+                    <div ref={exportMenuRef} className="relative hidden sm:block">
                       <button
                         type="button"
-                        onClick={resetAllFeedFilters}
-                        className="text-[11px] font-extrabold text-rose-500 hover:underline shrink-0"
+                        onClick={() => setExportMenuOpen((o) => !o)}
+                        title="Export filtered feed"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700 transition"
                       >
-                        Reset All
+                        <Download className="w-3 h-3" />
+                        <span>Export</span>
                       </button>
-                    )}
+                      {exportMenuOpen && (
+                        <div className="absolute right-0 mt-1.5 w-32 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 shadow-xl z-40 py-1 animate-pop-in">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              exportData('csv');
+                              setExportMenuOpen(false);
+                            }}
+                            className="w-full px-3 py-1.5 text-left text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                          >
+                            Export CSV
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              exportData('json');
+                              setExportMenuOpen(false);
+                            }}
+                            className="w-full px-3 py-1.5 text-left text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                          >
+                            Export JSON
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                )}
+                </div>
               </div>
 
               {loading ? (
@@ -4631,17 +4695,17 @@ export default function App() {
                 <div className="space-y-6">
                   {groupedTransactions.map((dateGroup) => (
                     <section key={dateGroup.key} className="space-y-3">
-                      <div className="sticky top-[88px] z-20 flex items-center gap-3 py-1 bg-slate-50/90 dark:bg-slate-950/90 backdrop-blur-sm">
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 shadow-sm">
+                      <div className="sticky top-[88px] z-20 flex items-center gap-3 py-1.5 bg-[#f4f4f2]/95 dark:bg-[#0a0a0b]/95 backdrop-blur-sm">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
                           <Calendar className="w-3 h-3 text-sky-500" />
                           <span>{dateGroup.label}</span>
                         </span>
-                        <div className="flex-1 h-px bg-slate-200/80 dark:bg-slate-800/80" />
-                        <span className="text-[11px] font-bold text-slate-400 tabular-nums">
+                        <div className="flex-1 h-px bg-slate-200/80 dark:bg-white/[0.06]" />
+                        <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
                           {dateGroup.items.length} {dateGroup.items.length === 1 ? 'move' : 'moves'}
                         </span>
                       </div>
-                      <div className="space-y-3">
+                      <div className={compactFeed ? 'space-y-2' : 'space-y-2.5'}>
                         {dateGroup.items.map((tx) => {
                     const destTeam = getTeamInfo(tx.to_team || tx.from_team);
                     const isNew = new Date(tx.reported_at).getTime() > lastVisit;
@@ -4666,6 +4730,7 @@ export default function App() {
                         : effType.replace('_', ' ');
 
                     const isReportedArticleCard = tx.status === 'REPORTED' && Boolean(tx.source_url);
+                    const cleanSourceLabel = formatSourceLabel(tx.source_name, tx.status);
                     return (
                       <article
                         key={tx.id}
@@ -4677,91 +4742,92 @@ export default function App() {
                               }
                             : undefined
                         }
-                        className={`relative overflow-hidden p-4 sm:p-5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm hover:border-slate-300 dark:hover:border-slate-700 transition ${
-                          isReportedArticleCard ? 'cursor-pointer hover:border-sky-500/40' : ''
-                        }`}
+                        className={`group relative overflow-hidden rounded-xl border border-slate-200/90 dark:border-white/[0.075] bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-white/[0.15] transition-colors ${
+                          compactFeed ? 'px-3.5 py-2.5' : 'px-4 py-3.5 sm:px-5 sm:py-4'
+                        } ${isReportedArticleCard ? 'cursor-pointer' : ''}`}
                       >
                         <div
-                          className="absolute left-0 top-0 bottom-0 w-1"
+                          className="absolute left-0 top-0 bottom-0 w-[3px]"
                           style={{ backgroundColor: destTeam.color }}
                         />
                         <div className="pl-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                          <div className={`flex flex-wrap items-center justify-between gap-2 ${compactFeed ? 'mb-1.5' : 'mb-2'}`}>
                             <div className="flex flex-wrap items-center gap-1.5">
                               {tx.status === 'OFFICIAL' && (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                                  <CheckCircle2 className="w-3.5 h-3.5" /> OFFICIAL
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+                                  <CheckCircle2 className="w-3 h-3" /> OFFICIAL
                                 </span>
                               )}
                               {tx.status === 'REPORTED' && (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                                  <Clock className="w-3.5 h-3.5" /> REPORTED
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide bg-amber-500/12 text-amber-700 dark:text-amber-300">
+                                  <Clock className="w-3 h-3" /> REPORTED
                                 </span>
                               )}
                               {tx.status === 'VOIDED' && (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-rose-500/15 text-rose-500">
-                                  <ShieldAlert className="w-3.5 h-3.5" /> VOIDED
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide bg-rose-500/15 text-rose-500">
+                                  <ShieldAlert className="w-3 h-3" /> VOIDED
                                 </span>
                               )}
 
                               <span
-                                className={`px-2 py-0.5 rounded-md text-[11px] font-bold uppercase ${
+                                className={`text-[10px] font-extrabold uppercase tracking-wider ${
                                   effType === 'FREE_AGENCY'
-                                    ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
+                                    ? 'text-indigo-500 dark:text-indigo-300'
                                     : effType === 'INJURED_LIST'
-                                    ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                    ? 'text-rose-500 dark:text-rose-400'
                                     : effType === 'CALLUP_OPTION'
-                                    ? 'bg-teal-500/15 text-teal-600 dark:text-teal-300'
-                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                    ? 'text-teal-600 dark:text-teal-300'
+                                    : 'text-slate-400 dark:text-slate-500'
                                 }`}
                               >
                                 {badgeLabel}
                               </span>
 
                               {!tx.is_major_league && (
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-slate-200/80 dark:bg-slate-800 text-slate-500">
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-slate-200/80 dark:bg-slate-800 text-slate-500">
                                   MiLB
                                 </span>
                               )}
 
                               {isNew && (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-sky-500 text-white">
+                                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-sky-500 text-white">
                                   NEW
                                 </span>
                               )}
 
                               {isFeedPlayerPinned && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-red-500/15 text-red-600 dark:text-red-400">
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-red-500/15 text-red-600 dark:text-red-400">
                                   <Pin className="w-2.5 h-2.5 fill-current" /> PINNED
                                 </span>
                               )}
 
                               {isWatchlisted && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-slate-950">
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-amber-500 text-slate-950">
                                   <Star className="w-2.5 h-2.5 fill-current" /> WATCHLIST
                                 </span>
                               )}
 
                               {stale && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-500">
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-500">
                                   <AlertTriangle className="w-3 h-3" /> Pending &gt;14d
                                 </span>
                               )}
                             </div>
 
-                            <div className="flex items-center gap-2 text-xs text-slate-400">
+                            <div className="flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
                               {tx.source_url ? (
                                 <a
                                   href={tx.source_url}
                                   target="_blank"
                                   rel="noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
                                   className="inline-flex items-center gap-1 hover:text-sky-400 transition"
                                 >
-                                  <span>{tx.source_name}</span>
-                                  <ExternalLink className="w-3 h-3" />
+                                  <span>{cleanSourceLabel}</span>
+                                  <ExternalLink className="w-2.5 h-2.5 opacity-75" />
                                 </a>
                               ) : (
-                                <span>{tx.source_name}</span>
+                                <span>{cleanSourceLabel}</span>
                               )}
                               <span>•</span>
                               <span title={formatSafeCardDate(tx.reported_at)}>
@@ -4772,7 +4838,7 @@ export default function App() {
                                 onClick={(e) => copyMoveSummary(tx, cleanHeadline, destTeam.abbr, e)}
                                 title={copiedTxId === tx.id ? 'Copied move summary!' : 'Copy move summary'}
                                 aria-label="Copy move summary"
-                                className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-sky-500 transition"
+                                className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-sky-500 opacity-60 group-hover:opacity-100 transition"
                               >
                                 {copiedTxId === tx.id ? (
                                   <Check className="w-3 h-3 text-emerald-500" />
@@ -4882,7 +4948,7 @@ export default function App() {
                             </div>
                           ) : (
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                              <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+                              <div className="flex items-center gap-3 min-w-0 flex-1">
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -4896,6 +4962,7 @@ export default function App() {
                                     playerId={tx.player_id}
                                     playerName={tx.player_name}
                                     teamAbbr={destTeam.abbr}
+                                    size={compactFeed ? 'sm' : 'md'}
                                   />
                                 </button>
                                 <div className="min-w-0 flex-1">
@@ -4906,7 +4973,7 @@ export default function App() {
                                         e.stopPropagation();
                                         openTeamHub(destTeam.abbr);
                                       }}
-                                      className="px-2 py-0.5 rounded text-xs font-black shrink-0 hover:opacity-85 transition shadow-sm"
+                                      className="px-2 py-0.5 rounded text-[11px] font-black shrink-0 hover:opacity-85 transition shadow-sm"
                                       style={getTeamBadgeStyle(destTeam.color)}
                                       title={`View ${destTeam.name} Hub`}
                                     >
@@ -4918,16 +4985,16 @@ export default function App() {
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         onClick={(e) => e.stopPropagation()}
-                                        className="font-bold text-sm sm:text-base leading-snug hover:text-sky-500 transition inline-flex items-center gap-1.5"
-                                        title={`Read article on ${tx.source_name || 'source'}`}
+                                        className="font-bold text-sm sm:text-[15px] leading-snug hover:text-sky-500 transition inline-flex items-center gap-1.5"
+                                        title={`Read article on ${cleanSourceLabel || 'source'}`}
                                       >
                                         <span>{cleanHeadline}</span>
-                                        <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                                        <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-50 group-hover:opacity-90 transition" />
                                       </a>
                                     ) : (
                                       <h2
                                         onClick={() => tx.player_id && openPlayerModal(tx.player_id, tx.player_name, destTeam.abbr)}
-                                        className={`font-bold text-sm sm:text-base leading-snug ${
+                                        className={`font-bold text-sm sm:text-[15px] leading-snug ${
                                           tx.player_id ? 'cursor-pointer hover:text-sky-500 transition' : ''
                                         }`}
                                       >
@@ -4935,19 +5002,34 @@ export default function App() {
                                       </h2>
                                     )}
                                   </div>
-                                  {(tx.position || tx.stat_line || cleanNotes || tx.player_id) && (
-                                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+
+                                  {!compactFeed && (tx.position || tx.stat_line || cleanNotes) && (
+                                    <div className="mt-1 flex items-center gap-2 min-w-0 text-xs text-slate-500 dark:text-slate-400">
                                       {tx.position && (
-                                        <span className="font-bold text-slate-700 dark:text-slate-200">
+                                        <span className="font-stat text-[11px] font-bold text-slate-600 dark:text-slate-300 shrink-0">
                                           {tx.position}
                                         </span>
                                       )}
                                       {tx.stat_line && (
-                                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
+                                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 shrink-0">
                                           {tx.stat_line}
                                         </span>
                                       )}
-                                      {cleanNotes && <span className="line-clamp-1">{cleanNotes}</span>}
+                                      {cleanNotes && (
+                                        <span className="truncate min-w-0 text-slate-500 dark:text-slate-400">
+                                          {cleanNotes}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {(tx.player_id || canPinFeedPlayer) && (
+                                    <div className="mt-1.5 flex items-center gap-2">
+                                      {compactFeed && tx.position && (
+                                        <span className="font-stat text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                                          {tx.position}
+                                        </span>
+                                      )}
                                       {tx.player_id && (
                                         <button
                                           type="button"
@@ -4978,10 +5060,10 @@ export default function App() {
                                             )
                                           }
                                           title={isFeedPlayerPinned ? 'Unpin from Profile' : 'Pin to Profile'}
-                                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border transition ${
+                                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-bold transition ${
                                             isFeedPlayerPinned
-                                              ? 'border-red-500/40 bg-red-500/15 text-red-600 dark:text-red-400'
-                                              : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:border-red-500/50 hover:text-red-500'
+                                              ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                                              : 'text-slate-400 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800/80'
                                           }`}
                                         >
                                           <Pin className={`w-3 h-3 ${isFeedPlayerPinned ? 'fill-current' : ''}`} />
@@ -4994,14 +5076,14 @@ export default function App() {
                               </div>
 
                               {(tx.contract_years || tx.total_value_millions > 0) && (
-                                <div className="flex sm:flex-col items-end justify-end gap-1 shrink-0">
-                                  <span className="px-3 py-1 rounded-lg text-xs sm:text-sm font-extrabold bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                                <div className="flex sm:flex-col items-end justify-end gap-0.5 shrink-0 pl-11 sm:pl-0">
+                                  <span className="font-stat px-2.5 py-1 rounded-lg text-xs sm:text-[13px] font-extrabold bg-sky-500/12 text-sky-700 dark:text-sky-300 border border-sky-500/15">
                                     {tx.contract_years ? `${tx.contract_years} yr${tx.contract_years > 1 ? 's' : ''}` : ''}
                                     {tx.contract_years && tx.total_value_millions ? ' / ' : ''}
                                     {tx.total_value_millions ? formatMoneyMillions(tx.total_value_millions) : ''}
                                   </span>
                                   {tx.aav_millions > 0 && (
-                                    <span className="text-[11px] font-semibold text-slate-400">
+                                    <span className="font-stat text-[10px] font-semibold text-slate-400">
                                       {formatMoneyMillions(tx.aav_millions)} AAV
                                     </span>
                                   )}
@@ -5035,13 +5117,14 @@ export default function App() {
               )}
             </div>
 
-            <aside className="hidden lg:block lg:col-span-4 xl:col-span-3 space-y-4 sticky top-24">
-              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-3">
-                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-slate-400">
-                  <Activity className="w-4 h-4 text-sky-500" />
+            <aside className="hidden lg:block lg:col-span-4 xl:col-span-3 space-y-3.5 sticky top-24">
+              {/* Hot Stove Pulse */}
+              <div className="p-3.5 rounded-xl border border-slate-200/90 dark:border-white/[0.075] bg-white dark:bg-slate-900 space-y-2.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                  <Activity className="w-3.5 h-3.5 text-sky-500" />
                   <span>Hot Stove Pulse</span>
                 </div>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -5050,14 +5133,14 @@ export default function App() {
                       setMajorLeagueOnly(true);
                     }}
                     title="Show all MLB moves"
-                    className={`p-3 rounded-lg text-left bg-slate-50 dark:bg-slate-950 border transition ${
+                    className={`p-2.5 rounded-lg text-left bg-slate-50 dark:bg-slate-950 border transition ${
                       typeFilter === 'ALL' && feedSort === 'newest'
                         ? 'border-sky-500/40'
                         : 'border-slate-100 dark:border-slate-800 hover:border-sky-500/40'
                     }`}
                   >
-                    <div className="text-xl font-black text-sky-500">{leagueStats.totalMlbMoves}</div>
-                    <div className="text-[11px] text-slate-500 font-semibold">MLB Moves</div>
+                    <div className="font-stat text-lg font-black text-sky-500 leading-tight">{leagueStats.totalMlbMoves}</div>
+                    <div className="text-[10px] text-slate-500 font-semibold mt-0.5">MLB Moves</div>
                   </button>
                   <button
                     type="button"
@@ -5066,71 +5149,73 @@ export default function App() {
                       setFeedSort('biggestDeals');
                     }}
                     title="Sort feed by biggest contract deals"
-                    className={`p-3 rounded-lg text-left bg-slate-50 dark:bg-slate-950 border transition ${
+                    className={`p-2.5 rounded-lg text-left bg-slate-50 dark:bg-slate-950 border transition ${
                       feedSort === 'biggestDeals'
                         ? 'border-emerald-500/50'
                         : 'border-slate-100 dark:border-slate-800 hover:border-emerald-500/40'
                     }`}
                   >
                     <div
-                      className="text-xl font-black text-emerald-500 tabular-nums"
+                      className="font-stat text-lg font-black text-emerald-500 leading-tight"
                       title={formatExactMillionsTooltip(leagueStats.totalSpent)}
                     >
                       {formatMoneyMillions(leagueStats.totalSpent)}
                     </div>
-                    <div className="text-[11px] text-slate-500 font-semibold">Tracked Deals</div>
+                    <div className="text-[10px] text-slate-500 font-semibold mt-0.5">Tracked Deals</div>
                   </button>
                   <button
                     type="button"
                     onClick={() => setTypeFilter((cur) => (cur === 'SIGNING' ? 'ALL' : 'SIGNING'))}
                     title="Filter feed to Signings"
-                    className={`p-3 rounded-lg text-left bg-slate-50 dark:bg-slate-950 border transition ${
+                    className={`p-2.5 rounded-lg text-left bg-slate-50 dark:bg-slate-950 border transition ${
                       typeFilter === 'SIGNING'
                         ? 'border-sky-500/50 ring-1 ring-sky-500/20'
                         : 'border-slate-100 dark:border-slate-800 hover:border-sky-500/40'
                     }`}
                   >
-                    <div className="text-xl font-black">{leagueStats.totalSignings}</div>
-                    <div className="text-[11px] text-slate-500 font-semibold">Signings</div>
+                    <div className="font-stat text-lg font-black leading-tight">{leagueStats.totalSignings}</div>
+                    <div className="text-[10px] text-slate-500 font-semibold mt-0.5">Signings</div>
                   </button>
                   <button
                     type="button"
                     onClick={() => setTypeFilter((cur) => (cur === 'TRADE' ? 'ALL' : 'TRADE'))}
                     title="Filter feed to Trades"
-                    className={`p-3 rounded-lg text-left bg-slate-50 dark:bg-slate-950 border transition ${
+                    className={`p-2.5 rounded-lg text-left bg-slate-50 dark:bg-slate-950 border transition ${
                       typeFilter === 'TRADE'
                         ? 'border-sky-500/50 ring-1 ring-sky-500/20'
                         : 'border-slate-100 dark:border-slate-800 hover:border-sky-500/40'
                     }`}
                   >
-                    <div className="text-xl font-black">{leagueStats.totalTrades}</div>
-                    <div className="text-[11px] text-slate-500 font-semibold">Trades</div>
+                    <div className="font-stat text-lg font-black leading-tight">{leagueStats.totalTrades}</div>
+                    <div className="text-[10px] text-slate-500 font-semibold mt-0.5">Trades</div>
                   </button>
                 </div>
               </div>
 
-              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
-                    Most Active Clubs
+              {/* Most Active Clubs (Top 5) */}
+              <div className="p-3.5 rounded-xl border border-slate-200/90 dark:border-white/[0.075] bg-white dark:bg-slate-900">
+                <div className="flex items-center justify-between mb-2.5">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Top Spenders
                   </span>
                   <button
+                    type="button"
                     onClick={() => {
                       setSpendingMode('offseason');
                       setActiveTab('leaderboard');
                     }}
-                    className="text-xs font-bold text-sky-500 hover:underline"
+                    className="text-[11px] font-bold text-sky-500 hover:underline"
                   >
                     View all
                   </button>
                 </div>
-                <div className="space-y-1.5">
-                  {spendingLeaderboard.slice(0, 8).map((row) => {
+                <div className="space-y-1">
+                  {spendingLeaderboard.slice(0, 5).map((row) => {
                     const isClubFiltered = selectedTeams.length === 1 && selectedTeams[0] === row.team.abbr;
                     return (
                       <div
                         key={row.team.abbr}
-                        className={`flex items-center justify-between gap-1 rounded-lg p-1.5 transition ${
+                        className={`group flex items-center justify-between gap-1 rounded-lg px-1.5 py-1 transition ${
                           isClubFiltered
                             ? 'bg-sky-500/10 ring-1 ring-sky-500/30'
                             : 'hover:bg-slate-100 dark:hover:bg-slate-800/70'
@@ -5140,16 +5225,16 @@ export default function App() {
                           type="button"
                           onClick={() => openTeamHub(row.team.abbr)}
                           title={`Open ${row.team.name} Hub`}
-                          className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                          className="flex items-center gap-2 min-w-0 flex-1 text-left"
                         >
-                          <span className="w-6 h-6 rounded-md bg-slate-900 border border-white/10 flex items-center justify-center p-0.5 shrink-0">
-                            <TeamLogo abbr={row.team.abbr} size="xs" />
+                          <span className="w-5 h-5 rounded bg-slate-900 border border-white/10 flex items-center justify-center p-0.5 shrink-0">
+                            <TeamLogo abbr={row.team.abbr} size="xs" className="!w-4 !h-4" />
                           </span>
                           <span className="text-xs font-bold truncate">{row.team.short}</span>
                         </button>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1 shrink-0">
                           <span
-                            className="text-xs font-extrabold tabular-nums"
+                            className="font-stat text-xs font-extrabold"
                             title={row.totalMillions > 0 ? formatExactMillionsTooltip(row.totalMillions) : undefined}
                           >
                             {row.totalMillions > 0 ? formatMoneyMillions(row.totalMillions) : `${row.totalMoves} moves`}
@@ -5164,8 +5249,8 @@ export default function App() {
                             aria-label={`Filter feed to ${row.team.short}`}
                             className={`p-1 rounded transition ${
                               isClubFiltered
-                                ? 'bg-sky-500/20 text-sky-500'
-                                : 'text-slate-400 hover:text-sky-500 hover:bg-slate-200/70 dark:hover:bg-slate-700/60'
+                                ? 'bg-sky-500/20 text-sky-500 opacity-100'
+                                : 'text-slate-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-sky-500 hover:bg-slate-200/70 dark:hover:bg-slate-700/60'
                             }`}
                           >
                             <Filter className="w-3 h-3" />
@@ -5177,35 +5262,34 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Latest MLB News (Top 3) */}
               {newsArticles.length > 0 && (
-                <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
-                  <div className="flex items-center justify-between mb-3">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-slate-400">
+                <div className="p-3.5 rounded-xl border border-slate-200/90 dark:border-white/[0.075] bg-white dark:bg-slate-900">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
                       <Newspaper className="w-3.5 h-3.5 text-sky-500" />
-                      <span>{newsCategoryCounts.lockout > 0 ? 'Latest MLB & Lockout News' : 'Latest MLB News'}</span>
+                      <span>Latest MLB News</span>
                     </span>
                     <button
                       type="button"
                       onClick={() => switchMainTab('news')}
-                      className="text-xs font-bold text-sky-500 hover:underline"
+                      className="text-[11px] font-bold text-sky-500 hover:underline"
                     >
                       See all
                     </button>
                   </div>
-                  <div className="space-y-2.5">
-                    {newsArticles.slice(0, 4).map((art) => (
+                  <div className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                    {newsArticles.slice(0, 3).map((art) => (
                       <a
                         key={art.id}
                         href={art.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="group block p-2 -mx-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800/70 transition space-y-1"
+                        className="group block py-2 first:pt-1 last:pb-0.5 transition space-y-0.5"
                       >
-                        <div className="flex items-center justify-between gap-2 text-[10px]">
-                          <span className="font-bold text-slate-400 truncate">{art.source}</span>
-                          <span className="text-slate-400 shrink-0">
-                            {formatRelativeCardTime(art.publishedAt)}
-                          </span>
+                        <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                          <span className="font-semibold truncate">{art.source}</span>
+                          <span className="shrink-0">{formatRelativeCardTime(art.publishedAt)}</span>
                         </div>
                         <div className="text-xs font-bold leading-snug line-clamp-2 group-hover:text-sky-500 transition">
                           {art.title}
@@ -5216,14 +5300,16 @@ export default function App() {
                 </div>
               )}
 
-              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
-                    Top Unsigned Free Agents
+              {/* Top Unsigned Free Agents (Top 5) */}
+              <div className="p-3.5 rounded-xl border border-slate-200/90 dark:border-white/[0.075] bg-white dark:bg-slate-900">
+                <div className="flex items-center justify-between mb-2.5">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Top Free Agents
                   </span>
                   <button
+                    type="button"
                     onClick={() => setActiveTab('freeAgents')}
-                    className="text-xs font-bold text-sky-500 hover:underline"
+                    className="text-[11px] font-bold text-sky-500 hover:underline"
                   >
                     See all
                   </button>
@@ -5233,25 +5319,25 @@ export default function App() {
                 ) : effectiveSidebarFreeAgents.length === 0 ? (
                   <p className="text-xs text-slate-400">No unsigned free agents listed yet.</p>
                 ) : (
-                  <div className="space-y-2">
-                    {effectiveSidebarFreeAgents.slice(0, 6).map((fa) => (
+                  <div className="space-y-1.5">
+                    {effectiveSidebarFreeAgents.slice(0, 5).map((fa) => (
                       <button
                         key={fa.playerId}
                         type="button"
                         onClick={() => openPlayerModal(fa.playerId, fa.fullName, fa.lastTeam)}
-                        className="w-full flex items-center gap-2.5 p-1.5 -mx-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800/70 text-left transition"
+                        className="w-full flex items-center gap-2.5 p-1 -mx-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800/70 text-left transition"
                       >
                         <PlayerAvatar
                           playerId={fa.playerId}
                           playerName={fa.fullName}
                           teamAbbr={fa.lastTeam}
-                          size="sm"
+                          size="xs"
                         />
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="text-xs font-bold truncate">
-                            {fa.fullName} <span className="text-slate-400">({fa.position})</span>
+                            {fa.fullName} <span className="text-slate-400 font-semibold">({fa.position})</span>
                           </div>
-                          <div className="text-[11px] text-slate-500 truncate">{fa.statLine}</div>
+                          <div className="font-stat text-[10px] text-slate-500 truncate">{fa.statLine}</div>
                         </div>
                       </button>
                     ))}
