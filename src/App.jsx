@@ -1050,11 +1050,14 @@ export default function App() {
 
   useEffect(() => {
     const root = document.documentElement;
+    const themeMeta = document.getElementById('hst-theme-color') || document.querySelector('meta[name="theme-color"]');
     if (darkMode) {
       root.classList.add('dark');
+      if (themeMeta) themeMeta.setAttribute('content', '#0a0a0b');
       try { localStorage.setItem('hst_theme', 'dark'); } catch {}
     } else {
       root.classList.remove('dark');
+      if (themeMeta) themeMeta.setAttribute('content', '#f4f4f2');
       try { localStorage.setItem('hst_theme', 'light'); } catch {}
     }
   }, [darkMode]);
@@ -1122,6 +1125,7 @@ export default function App() {
     setSelectedPlayer(null);
     setCompareOpen(false);
     setProfileOpen(false);
+    setExportMenuOpen(false);
     setActiveTab((prev) => {
       if (prev !== nextTab) {
         const prevIdx = MAIN_TAB_ORDER.indexOf(prev);
@@ -1130,6 +1134,7 @@ export default function App() {
       }
       return nextTab;
     });
+    window.scrollTo(0, 0);
   };
   const [transactions, setTransactions] = useState([]);
   const [freeAgents, setFreeAgents] = useState([]);
@@ -1164,6 +1169,7 @@ export default function App() {
   });
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const exportMenuRef = useRef(null);
+  const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
 
   // MLB News Tab state
   const [newsArticles, setNewsArticles] = useState([]);
@@ -1898,7 +1904,50 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Keyboard Shortcuts: "/" or Cmd/Ctrl+K to open Search Player, "Esc" to close modals / exit profile
+  // Dynamic browser tab title so open tabs, bookmarks & browser history stay descriptive
+  useEffect(() => {
+    const suffix = 'Hot Stove Tracker';
+    if (profileOpen) {
+      document.title = `Profile & Pinned Players | ${suffix}`;
+    } else if (compareOpen) {
+      const nameA = comparePlayers[0]?.fullName;
+      const nameB = comparePlayers[1]?.fullName;
+      document.title =
+        nameA && nameB
+          ? `${nameA} vs ${nameB} — Compare | ${suffix}`
+          : `Compare MLB Players | ${suffix}`;
+    } else if (selectedPlayer) {
+      const pName = playerStats?.fullName || selectedPlayer.playerName || 'Player Profile';
+      document.title = `${pName} — Stats & Statcast | ${suffix}`;
+    } else if (activeTab === 'news') {
+      document.title = `MLB News Wire | ${suffix}`;
+    } else if (activeTab === 'freeAgents') {
+      document.title = `${selectedFaClass} MLB Free Agents | ${suffix}`;
+    } else if (activeTab === 'scoresStandings') {
+      document.title = `MLB Scores & Standings | ${suffix}`;
+    } else if (activeTab === 'leaders') {
+      document.title = `${leadersSeason} MLB League Leaders | ${suffix}`;
+    } else if (activeTab === 'teamHub') {
+      const club = getTeamInfo(hubTeam);
+      document.title = `${club?.name || hubTeam} Team Hub | ${suffix}`;
+    } else if (activeTab === 'leaderboard') {
+      document.title = `MLB Team Stats & Spending | ${suffix}`;
+    } else {
+      document.title = `${suffix} — Year-Round MLB Transactions, Free Agents & Statcast`;
+    }
+  }, [
+    activeTab,
+    hubTeam,
+    selectedFaClass,
+    leadersSeason,
+    profileOpen,
+    compareOpen,
+    comparePlayers,
+    selectedPlayer,
+    playerStats?.fullName,
+  ]);
+
+  // Keyboard Shortcuts: "/" or Cmd/Ctrl+K for Search, "?" for Shortcuts, "1-7" for Tabs, "Esc" to close
   useEffect(() => {
     const onKeyDown = (e) => {
       const tag = (e.target?.tagName || '').toLowerCase();
@@ -1906,9 +1955,16 @@ export default function App() {
 
       if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !isTyping)) {
         e.preventDefault();
+        setShortcutsModalOpen(false);
         setPlayerSearchOpen(true);
         setGlobalPlayerQuery('');
         setGlobalPlayerResults([]);
+        return;
+      }
+
+      if (!isTyping && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === '?') {
+        e.preventDefault();
+        setShortcutsModalOpen((open) => !open);
         return;
       }
 
@@ -1918,6 +1974,7 @@ export default function App() {
         !e.ctrlKey &&
         !e.altKey &&
         !playerSearchOpen &&
+        !shortcutsModalOpen &&
         !selectedGamePk &&
         /^[1-7]$/.test(e.key)
       ) {
@@ -1930,8 +1987,12 @@ export default function App() {
       }
 
       if (e.key === 'Escape') {
-        if (playerSearchOpen) {
+        if (shortcutsModalOpen) {
+          setShortcutsModalOpen(false);
+        } else if (playerSearchOpen) {
           setPlayerSearchOpen(false);
+        } else if (exportMenuOpen) {
+          setExportMenuOpen(false);
         } else if (selectedGamePk) {
           setSelectedGamePk(null);
         } else if (mobileFilterOpen) {
@@ -1951,7 +2012,18 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [playerSearchOpen, selectedGamePk, mobileFilterOpen, teamMenuOpen, selectedPlayer, compareOpen, comparePickSlot, profileOpen]);
+  }, [
+    shortcutsModalOpen,
+    playerSearchOpen,
+    exportMenuOpen,
+    selectedGamePk,
+    mobileFilterOpen,
+    teamMenuOpen,
+    selectedPlayer,
+    compareOpen,
+    comparePickSlot,
+    profileOpen,
+  ]);
 
   useEffect(() => {
     try {
@@ -4714,7 +4786,7 @@ export default function App() {
                 <div className="space-y-6">
                   {groupedTransactions.map((dateGroup) => (
                     <section key={dateGroup.key} className="space-y-3">
-                      <div className="sticky top-[88px] z-20 flex items-center gap-3 py-1.5 bg-[#f4f4f2]/95 dark:bg-[#0a0a0b]/95 backdrop-blur-sm">
+                      <div className="sticky top-[5.5rem] z-20 flex items-center gap-3 py-1.5 bg-[#f4f4f2]/95 dark:bg-[#0a0a0b]/95 backdrop-blur-sm">
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
                           <Calendar className="w-3 h-3 text-sky-500" />
                           <span>{dateGroup.label}</span>
@@ -4897,7 +4969,13 @@ export default function App() {
                                       </div>
                                       <div className="space-y-2">
                                         {side.list.map((p, i) => {
-                                          const canPinLeg = isEligibleToPinPlayer({
+                                          const isNonPlayerAsset =
+                                            !p.playerId ||
+                                            /\b(cash|ptbnl|player to be named|future considerations|international bonus|draft pick|considerations)\b/i.test(
+                                              String(p.playerName || '')
+                                            );
+                                          const isCashAsset = /\bcash\b|\bbonus\b|\bpool\b/i.test(String(p.playerName || ''));
+                                          const canPinLeg = !isNonPlayerAsset && isEligibleToPinPlayer({
                                             playerId: p.playerId,
                                             fullName: p.playerName,
                                             is_major_league: tx.is_major_league,
@@ -4911,22 +4989,39 @@ export default function App() {
                                             >
                                               <button
                                                 type="button"
-                                                onClick={() => openPlayerModal(p.playerId, p.playerName, side.teamAbbr)}
+                                                onClick={() => !isNonPlayerAsset && openPlayerModal(p.playerId, p.playerName, side.teamAbbr)}
                                                 className={`flex-1 min-w-0 flex items-center gap-2.5 text-left ${
-                                                  p.playerId ? 'cursor-pointer' : 'cursor-default'
+                                                  !isNonPlayerAsset ? 'cursor-pointer' : 'cursor-default'
                                                 }`}
                                               >
-                                                <PlayerAvatar
-                                                  playerId={p.playerId}
-                                                  playerName={p.playerName}
-                                                  teamAbbr={side.teamAbbr}
-                                                  size="sm"
-                                                />
-                                                <div className="text-sm font-bold flex items-center gap-1.5 min-w-0">
-                                                  <span className={`truncate ${p.playerId ? 'hover:text-sky-500' : ''}`}>{p.playerName}</span>
-                                                  <span className="text-[11px] font-semibold px-1.5 rounded bg-slate-200 dark:bg-slate-800 shrink-0">
-                                                    {p.position}
+                                                {isNonPlayerAsset ? (
+                                                  <span
+                                                    className="w-10 h-10 rounded-full shrink-0 flex items-center justify-center bg-slate-200/80 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-300"
+                                                    aria-hidden="true"
+                                                  >
+                                                    {isCashAsset ? (
+                                                      <DollarSign className="w-4 h-4 text-emerald-500" />
+                                                    ) : (
+                                                      <ArrowLeftRight className="w-4 h-4 text-sky-500" />
+                                                    )}
                                                   </span>
+                                                ) : (
+                                                  <PlayerAvatar
+                                                    playerId={p.playerId}
+                                                    playerName={p.playerName}
+                                                    teamAbbr={side.teamAbbr}
+                                                    size="sm"
+                                                  />
+                                                )}
+                                                <div className="text-sm font-bold flex items-center gap-1.5 min-w-0">
+                                                  <span className={`truncate ${!isNonPlayerAsset ? 'hover:text-sky-500' : 'text-slate-600 dark:text-slate-300'}`}>
+                                                    {p.playerName}
+                                                  </span>
+                                                  {!isNonPlayerAsset && p.position && (
+                                                    <span className="text-[11px] font-semibold px-1.5 rounded bg-slate-200 dark:bg-slate-800 shrink-0">
+                                                      {p.position}
+                                                    </span>
+                                                  )}
                                                 </div>
                                               </button>
                                               {canPinLeg && (
@@ -7810,9 +7905,20 @@ export default function App() {
             <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
               Made by Brandon Au
             </p>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              For Personal &amp; Fan Use Only
-            </span>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShortcutsModalOpen(true)}
+                className="hidden sm:inline-flex items-center gap-1 text-[10px] font-bold text-slate-400 hover:text-sky-500 transition"
+                title="View keyboard shortcuts (?)"
+              >
+                <kbd className="px-1 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-stat text-[9px]">?</kbd>
+                <span>Shortcuts</span>
+              </button>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                For Personal &amp; Fan Use Only
+              </span>
+            </div>
           </div>
         </div>
       </footer>
@@ -8780,6 +8886,57 @@ export default function App() {
               >
                 Done
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {shortcutsModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShortcutsModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-pop-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-extrabold">Keyboard Shortcuts</h3>
+              <button
+                type="button"
+                onClick={() => setShortcutsModalOpen(false)}
+                aria-label="Close shortcuts"
+                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-2.5 text-xs">
+              {[
+                { keys: ['/', 'Ctrl K'], desc: 'Search any MLB player' },
+                { keys: ['↑', '↓', 'Enter'], desc: 'Navigate & open search results' },
+                { keys: ['1', '–', '7'], desc: 'Switch main tabs (Feed → Team Stats)' },
+                { keys: ['?'], desc: 'Toggle this shortcuts guide' },
+                { keys: ['Esc'], desc: 'Close active modal, menu, or profile' },
+              ].map((row) => (
+                <div key={row.desc} className="flex items-center justify-between gap-3">
+                  <span className="text-slate-600 dark:text-slate-300 font-medium">{row.desc}</span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {row.keys.map((k, idx) =>
+                      k === '–' ? (
+                        <span key={idx} className="text-slate-400 font-bold">–</span>
+                      ) : (
+                        <kbd
+                          key={idx}
+                          className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-stat text-[10px] font-bold text-slate-700 dark:text-slate-200"
+                        >
+                          {k}
+                        </kbd>
+                      )
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
