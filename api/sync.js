@@ -349,12 +349,21 @@ function parseMoneyTokenToMillions(numStr, unitStr) {
 }
 
 function stripNoteDatelinePrefix(text) {
-  return String(text || '')
+  let out = String(text || '').trim();
+  // Strip broken half-quote fragment at start (e.g. `We're excited..." Nov. 28: The Mets...`)
+  const halfQuoteMatch = out.match(/^[^"“]{8,180}["”]\s+([A-Z])/);
+  if (halfQuoteMatch) {
+    out = out.slice(halfQuoteMatch[0].length - 1).trim();
+  }
+  out = out
     .replace(
       /^(?:(?:TODAY|YESTERDAY|UPDATED?|BREAKING|EARLIER)\s*[:\-–—]\s*|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z.]*\s+\d{1,2}(?:,\s*(?:\d{4}|\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?)))?\s*[:\-–—]\s*|\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?)\s*(?:[A-Z]{2,3}\s*)?[:\-–—]?\s*|\d{1,2}\s*:\s*)+/i,
       ''
     )
+    // Strip stray 1-2 digit minute/day remnant with no colon before a capitalized sentence (e.g. "36 The Marlins...")
+    .replace(/^\d{1,2}\s+(?=[A-Z][a-z])/, '')
     .trim();
+  return out;
 }
 
 function splitIntoSentences(text) {
@@ -1635,6 +1644,8 @@ export default async function handler(req, res) {
       const supersededIds = [];
       const cleanupDuplicateIds = [];
       const resetBogusContractIds = [];
+      const missingPlayerIdRows = [];
+      const cleanNoteUpdates = [];
       const voidedIds = [];
       const seenReportedByTeamIdDb = new Map();
 
@@ -1705,7 +1716,63 @@ export default async function handler(req, res) {
           !freshlyParsedExtIds.has(row.external_id)
         ) {
           resetBogusContractIds.push(row.id);
+        } else if (row.contract_notes && !freshlyParsedExtIds.has(row.external_id)) {
+          const healedNote = stripNoteDatelinePrefix(row.contract_notes);
+          if (healedNote && healedNote !== row.contract_notes) {
+            cleanNoteUpdates.push({ id: row.id, contract_notes: healedNote });
+          }
         }
+
+        // 6. Queue existing REPORTED rows missing player_id (e.g. accented names like Ramón Laureano)
+        //    so Sync automatically backfills their MLB player_id, position, photo & stats link!
+        if (!pid && row.player_name && missingPlayerIdRows.length < 15) {
+          missingPlayerIdRows.push(row);
+        }
+      }
+
+      if (missingPlayerIdRows.length > 0) {
+        await Promise.all(
+          missingPlayerIdRows.map(async (row) => {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 2500);
+            try {
+              const asciiName = String(row.player_name || '')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .trim();
+              const r = await fetch(
+                `https://statsapi.mlb.com/api/v1/people/search?names=${encodeURIComponent(asciiName || row.player_name)}`,
+                { signal: ctrl.signal }
+              );
+              if (!r.ok) return;
+              const j = await r.json();
+              const people = Array.isArray(j?.people) ? j.people : [];
+              const person = people.find((p) => p.active) || people[0];
+              if (person?.id) {
+                const patch = { player_id: Number(person.id), updated_at: nowIso };
+                if (person.primaryPosition?.abbreviation) {
+                  patch.position = person.primaryPosition.abbreviation;
+                }
+                await supabase.from('transactions').update(patch).eq('id', row.id);
+              }
+            } catch {
+              // Non-fatal
+            } finally {
+              clearTimeout(timer);
+            }
+          })
+        );
+      }
+
+      if (cleanNoteUpdates.length > 0) {
+        await Promise.all(
+          cleanNoteUpdates.slice(0, 25).map((u) =>
+            supabase
+              .from('transactions')
+              .update({ contract_notes: u.contract_notes, updated_at: nowIso })
+              .eq('id', u.id)
+          )
+        );
       }
 
       if (resetBogusContractIds.length > 0) {
