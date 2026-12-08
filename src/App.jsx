@@ -6577,8 +6577,7 @@ export default function App() {
                   )}
                 </div>
                 );
-              })()
-              ) : (
+              })() : (
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
                   {games.map((g) => {
                     const awayInfo = getTeamInfo(g.away.abbr);
