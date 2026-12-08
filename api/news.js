@@ -131,7 +131,11 @@ function extractImageUrl(block, rawDesc, rawContent) {
     let u = String(raw || '').replace(/&amp;/g, '&').trim();
     if (u.startsWith('//')) u = `https:${u}`;
     if (!/^https?:\/\//i.test(u)) continue;
-    if (/(?:pixel|tracker|1x1|gravatar|avatar|spacer|feedburner|doubleclick|scorecardresearch|blank\.gif)/i.test(u)) {
+    if (
+      /(?:pixel|tracker|1x1|gravatar|avatar|spacer|feedburner|doubleclick|scorecardresearch|blank\.gif|default[-_]?(?:thumb|image|logo)|site[-_]?icon|favicon|apple-touch-icon|logo[-_]?\d*\.png)/i.test(
+        u
+      )
+    ) {
       continue;
     }
     // Avoid mixed-content blocking on HTTPS sites

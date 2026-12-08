@@ -353,7 +353,8 @@ async function handleSearch(q, res) {
 
 // In-memory caches for lockout-proof player photo resolution
 const PHOTO_URL_CACHE = new Map(); // key: `${id}:${w}` -> { ts, url: string | null, source?: string }
-const PHOTO_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const PHOTO_HIT_TTL_MS = 6 * 60 * 60 * 1000;
+const PHOTO_MISS_TTL_MS = 2 * 60 * 1000; // Short miss TTL so transient ESPN/MLB hiccups never stick!
 const BLOCKED_MLB_FP_CACHE = new Map(); // width -> { ts, fingerprints: Array<{ etag, length, headHex, tailHex }>, lockoutDetected: boolean }
 const BLOCKED_FP_TTL_MS = 30 * 60 * 1000;
 let LAST_LOCKOUT_STATE = null;
@@ -368,8 +369,18 @@ function normalizePhotoName(name) {
   return stripAccents(name)
     .toLowerCase()
     .replace(/\b(jr\.?|sr\.?|ii|iii|iv)\b/g, '')
+    // Merge dotted initials like "J.T." -> "jt" and "C. J." -> "cj"
+    .replace(/\b([a-z])\.\s*([a-z])\.(?=\s|$)/g, '$1$2')
+    .replace(/[-']/g, ' ')
     .replace(/[^a-z]+/g, ' ')
     .trim();
+}
+
+function compactAlpha(str) {
+  return stripAccents(str)
+    .toLowerCase()
+    .replace(/\b(jr\.?|sr\.?|ii|iii|iv)\b/g, '')
+    .replace(/[^a-z]+/g, '');
 }
 
 function sliceHex(buf, start, len) {
@@ -398,7 +409,7 @@ function fingerprintsMatch(a, b) {
   return a.length === b.length && a.headHex === b.headHex && a.tailHex === b.tailHex;
 }
 
-async function fetchImageBytes(url, timeoutMs = 3000) {
+async function fetchImageBytes(url, timeoutMs = 2800) {
   try {
     const r = await fetchWithTimeout(url, timeoutMs);
     if (!r.ok) return null;
@@ -435,9 +446,9 @@ async function getBlockedMlbFingerprints(width) {
   const ohtaniUrl = `https://img.mlbstatic.com/mlb-photos/image/upload/w_${width},q_auto:best,f_png/v1/people/660271/headshot/67/current`;
 
   const [genericImg, judgeImg, ohtaniImg] = await Promise.all([
-    fetchImageBytes(genericUrl, 2800),
-    fetchImageBytes(judgeUrl, 2800),
-    fetchImageBytes(ohtaniUrl, 2800),
+    fetchImageBytes(genericUrl, 2400),
+    fetchImageBytes(judgeUrl, 2400),
+    fetchImageBytes(ohtaniUrl, 2400),
   ]);
 
   const fingerprints = [];
@@ -461,7 +472,7 @@ async function getBlockedMlbFingerprints(width) {
 }
 
 async function checkRealMlbHeadshot(url, blockedInfo) {
-  const img = await fetchImageBytes(url, 3000);
+  const img = await fetchImageBytes(url, 2600);
   if (!img) return null;
   for (const fp of blockedInfo?.fingerprints || []) {
     if (fingerprintsMatch(img.fp, fp)) {
@@ -471,7 +482,7 @@ async function checkRealMlbHeadshot(url, blockedInfo) {
   return img;
 }
 
-function scoreEspnCandidate(item, targetNorm, targetTokens) {
+function scoreEspnCandidate(item, targetNorm, targetCompact, targetTokens) {
   const rawName = item?.displayName || item?.name || item?.fullName || item?.title || '';
   const candNorm = normalizePhotoName(rawName);
   if (!candNorm) return -1;
@@ -492,6 +503,8 @@ function scoreEspnCandidate(item, targetNorm, targetTokens) {
   if (!isMlb) return -1;
 
   if (candNorm === targetNorm) return 100;
+  const candCompact = compactAlpha(rawName);
+  if (candCompact && targetCompact && candCompact === targetCompact) return 98;
 
   const candTokens = candNorm.split(' ').filter(Boolean);
   if (candTokens.length < 2 || targetTokens.length < 2) return -1;
@@ -500,9 +513,19 @@ function scoreEspnCandidate(item, targetNorm, targetTokens) {
   const candLast = candTokens[candTokens.length - 1];
   if (candLast !== targetLast) return -1;
 
-  // Allow nickname / short-name matches (e.g. "Mike Soroka" vs "Michael Soroka")
-  if (candTokens[0] === targetTokens[0]) return 95;
-  if (candTokens[0].startsWith(targetTokens[0]) || targetTokens[0].startsWith(candTokens[0])) return 85;
+  // Join multi-part first names (e.g. "Ha Seong" -> "haseong", "J T" -> "jt")
+  const candFirstJoined = candTokens.slice(0, -1).join('');
+  const targetFirstJoined = targetTokens.slice(0, -1).join('');
+  if (candFirstJoined === targetFirstJoined) return 96;
+  if (candTokens[0] === targetTokens[0]) return 94;
+  if (
+    candFirstJoined.startsWith(targetFirstJoined) ||
+    targetFirstJoined.startsWith(candFirstJoined) ||
+    candTokens[0].startsWith(targetTokens[0]) ||
+    targetTokens[0].startsWith(candTokens[0])
+  ) {
+    return 85;
+  }
   if (candTokens[0][0] === targetTokens[0][0]) return 65;
   return -1;
 }
@@ -540,8 +563,11 @@ function extractEspnHeadshotUrls(item) {
 }
 
 async function resolveEspnHeadshot(playerName) {
-  const cleanName = stripAccents(playerName).trim();
-  const targetNorm = normalizePhotoName(cleanName);
+  const cleanName = stripAccents(playerName)
+    .replace(/\b(Jr\.?|Sr\.?|III|II|IV)\b/gi, '')
+    .trim();
+  const targetNorm = normalizePhotoName(playerName);
+  const targetCompact = compactAlpha(playerName);
   if (!targetNorm || targetNorm.length < 3) return null;
   const targetTokens = targetNorm.split(' ').filter(Boolean);
 
@@ -552,7 +578,7 @@ async function resolveEspnHeadshot(playerName) {
 
   for (const searchUrl of searchUrls) {
     try {
-      const r = await fetchWithTimeout(searchUrl, 3200);
+      const r = await fetchWithTimeout(searchUrl, 2800);
       if (!r.ok) continue;
       const json = await r.json();
 
@@ -571,7 +597,7 @@ async function resolveEspnHeadshot(playerName) {
       const ranked = items
         .map((item) => ({
           item,
-          score: scoreEspnCandidate(item, targetNorm, targetTokens),
+          score: scoreEspnCandidate(item, targetNorm, targetCompact, targetTokens),
           urls: extractEspnHeadshotUrls(item),
         }))
         .filter((x) => x.score >= 65 && x.urls.length > 0)
@@ -579,7 +605,7 @@ async function resolveEspnHeadshot(playerName) {
 
       for (const cand of ranked.slice(0, 2)) {
         for (const url of cand.urls.slice(0, 2)) {
-          const img = await fetchImageBytes(url, 2500);
+          const img = await fetchImageBytes(url, 2200);
           if (img && img.buf.byteLength >= 1000) {
             return { ...img, source: 'espn' };
           }
@@ -590,6 +616,28 @@ async function resolveEspnHeadshot(playerName) {
     }
   }
   return null;
+}
+
+async function resolvePlayerNameForPhoto(playerId, queryName) {
+  let name = String(queryName || '').trim();
+  if (
+    name &&
+    name.toLowerCase() !== 'mlb player' &&
+    name.toLowerCase() !== 'player' &&
+    name.toLowerCase() !== 'unknown'
+  ) {
+    return name;
+  }
+  try {
+    const pRes = await fetchWithTimeout(`https://statsapi.mlb.com/api/v1/people/${playerId}`, 2200);
+    if (pRes.ok) {
+      const pJson = await pRes.json();
+      name = pJson?.people?.[0]?.fullName || '';
+    }
+  } catch {
+    // ignore
+  }
+  return name;
 }
 
 async function handlePhoto(req, res) {
@@ -603,57 +651,66 @@ async function handlePhoto(req, res) {
   const debugMode = req.query?.debug === '1';
   const cacheKey = `${playerId}:${reqW}`;
 
-  // Serve cached resolution immediately if warm (skip cache in debug mode)
+  // Serve cached resolution immediately if warm (short 2-min TTL for misses, 6h for real hits)
   const cached = !debugMode ? PHOTO_URL_CACHE.get(cacheKey) : null;
-  if (cached && Date.now() - cached.ts < PHOTO_CACHE_TTL_MS) {
-    if (!cached.url) {
-      res.setHeader('Cache-Control', 'public, s-maxage=1800, stale-while-revalidate=3600');
-      return res.status(404).end();
-    }
-    if (!proxyMode) {
-      res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
-      res.setHeader('Location', cached.url);
-      return res.status(302).end();
-    }
-    const img = await fetchImageBytes(cached.url, 3500);
-    if (img) {
-      res.setHeader('Content-Type', img.contentType || 'image/png');
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
-      return res.status(200).send(Buffer.from(img.buf));
+  if (cached) {
+    const ttl = cached.url ? PHOTO_HIT_TTL_MS : PHOTO_MISS_TTL_MS;
+    if (Date.now() - cached.ts < ttl) {
+      if (!cached.url) {
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(404).end();
+      }
+      if (!proxyMode) {
+        res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+        res.setHeader('Location', cached.url);
+        return res.status(302).end();
+      }
+      const img = await fetchImageBytes(cached.url, 3200);
+      if (img) {
+        res.setHeader('Content-Type', img.contentType || 'image/png');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+        return res.status(200).send(Buffer.from(img.buf));
+      }
     }
   }
 
   // 1. Detect generic silhouette & active MLB lockout home-plate placeholder
   const blockedInfo = await getBlockedMlbFingerprints(reqW);
   const mlbPrimaryUrl = `https://img.mlbstatic.com/mlb-photos/image/upload/w_${reqW},q_auto:best,f_png/v1/people/${playerId}/headshot/67/current`;
-  let resolved = await checkRealMlbHeadshot(mlbPrimaryUrl, blockedInfo);
-  if (resolved) resolved.source = 'mlb';
 
-  // 2. If MLB served the lockout home-plate icon (or silhouette / 404), resolve real ESPN headshot
+  let resolved = null;
   let resolvedNameUsed = String(req.query?.name || '').trim();
-  if (!resolved) {
-    if (
-      !resolvedNameUsed ||
-      resolvedNameUsed.toLowerCase() === 'mlb player' ||
-      resolvedNameUsed.toLowerCase() === 'player'
-    ) {
-      try {
-        const pRes = await fetchWithTimeout(`https://statsapi.mlb.com/api/v1/people/${playerId}`, 2500);
-        if (pRes.ok) {
-          const pJson = await pRes.json();
-          resolvedNameUsed = pJson?.people?.[0]?.fullName || '';
-        }
-      } catch {
-        // ignore
-      }
+
+  if (blockedInfo.lockoutDetected) {
+    // During an active MLB lockout, run MLB check + ESPN lookup IN PARALLEL to slash cold-burst latency in half!
+    // Non-40-man players (like Carson Benge) still win on MLB; locked-out MLBPA players resolve cleanly via ESPN.
+    const [mlbImg, espnResult] = await Promise.all([
+      checkRealMlbHeadshot(mlbPrimaryUrl, blockedInfo),
+      (async () => {
+        resolvedNameUsed = await resolvePlayerNameForPhoto(playerId, resolvedNameUsed);
+        return resolvedNameUsed ? resolveEspnHeadshot(resolvedNameUsed) : null;
+      })(),
+    ]);
+    if (mlbImg) {
+      resolved = { ...mlbImg, source: 'mlb' };
+    } else if (espnResult) {
+      resolved = espnResult;
     }
-    if (resolvedNameUsed) {
-      resolved = await resolveEspnHeadshot(resolvedNameUsed);
+  } else {
+    // Normal (non-lockout) mode: fast single-hop MLB check first, ESPN fallback only if MLB photo is missing
+    const mlbImg = await checkRealMlbHeadshot(mlbPrimaryUrl, blockedInfo);
+    if (mlbImg) {
+      resolved = { ...mlbImg, source: 'mlb' };
+    } else {
+      resolvedNameUsed = await resolvePlayerNameForPhoto(playerId, resolvedNameUsed);
+      if (resolvedNameUsed) {
+        resolved = await resolveEspnHeadshot(resolvedNameUsed);
+      }
     }
   }
 
-  // 3. Final fallback: MLB MiLB headshot (for prospects/call-ups not yet on ESPN)
+  // 2. Final fallback: MLB MiLB headshot (for prospects/call-ups not yet on ESPN)
   if (!resolved) {
     const milbUrl = `https://img.mlbstatic.com/mlb-photos/image/upload/w_${reqW},q_auto:best,f_png/v1/people/${playerId}/headshot/milb/current`;
     const milbImg = await checkRealMlbHeadshot(milbUrl, blockedInfo);
@@ -675,7 +732,7 @@ async function handlePhoto(req, res) {
 
   if (!resolved) {
     PHOTO_URL_CACHE.set(cacheKey, { ts: Date.now(), url: null });
-    res.setHeader('Cache-Control', 'public, s-maxage=1800, stale-while-revalidate=3600');
+    res.setHeader('Cache-Control', 'no-store');
     return res.status(404).end();
   }
 
@@ -693,7 +750,7 @@ async function handlePhoto(req, res) {
 }
 
 export default async function handler(req, res) {
-  if (req.query?.photo === '1' || req.query?.photo === '2') {
+  if (req.query?.photo === '1' || req.query?.photo === '2' || req.query?.photo === '3') {
     return handlePhoto(req, res);
   }
   if (req.query?.q) {

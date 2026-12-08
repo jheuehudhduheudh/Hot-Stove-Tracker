@@ -256,7 +256,7 @@ const WORD_NUMBERS = {
 };
 
 const SPECULATION_RUMOR_RE =
-  /(\?|receiving\s+.*interest|drawing\s+.*interest|trade\s+interest|listening\s+to|could\s+|might\s+|should\s+|will\s+sign|predicted\s+to|expected\s+to|looking\s+to|hopeful\s+to|hoping\s+to|planning\s+to|plans\s+to|plan\s+to|want(?:s|ing)?\s+to\s+(?:sign|add|extend|trade)|at\s+least\s+(?:one|two|three|a\s+couple)\s+more|trying\s+to|interested\s+in|willing\s+to|rumors|mailbag|live\s+chat|poll|predictions|projections|offseason\s+outlook|stock\s+watch|rankings|candidates|top\s+\d+|podcast|notes:|the\s+opener:|open\s+to|pursuing|eyeing|targeting|linked\s+to|meeting\s+with|unlikely\s+to|shopping\s+|international\s+amateur|draft\s+pick|(?:sign|signs|signed|agree|agrees|agreed)\s+(?:with|in)\s+(?:npb|kbo|japan|korea)|mexican\s+league|independent\s+league|in\s+agreement\s+with\s+.*on\s+coaching|hires\s+|hire\s+|manager\s+|coach|front\s+office|general\s+manager|best\s+fits\s+for|chat\s+transcript)/i;
+  /(\?|receiving\s+.*interest|drawing\s+.*interest|trade\s+interest|listening\s+to|could\s+|might\s+|should\s+|will\s+sign|predicted\s+to|expected\s+to|looking\s+to|hopeful\s+to|hoping\s+to|planning\s+to|plans\s+to|plan\s+to|want(?:s|ing)?\s+to\s+(?:sign|add|extend|trade)|at\s+least\s+(?:one|two|three|a\s+couple)\s+more|trying\s+to|interested\s+in|willing\s+to|rumors|mailbag|live\s+chat|poll|predictions|projections|offseason\s+outlook|stock\s+watch|rankings|candidates|top\s+\d+|podcast|notes:|the\s+opener:|open\s+to|pursuing|eyeing|targeting|linked\s+to|meeting\s+with|unlikely\s+to|shopping\s+|international\s+amateur|draft\s+pick|\b(?:npb|kbo|cpbl|lmb|nippon\s+professional|korea\s+baseball|yomiuri|hanshin|softbank|orix|chunichi|hiroshima\s+carp|yakult|baystars|seibu|chiba\s+lotte|nippon-ham|rakuten\s+eagles|lotte\s+giants|kia\s+tigers|lg\s+twins|doosan|kiwoom|hanwha|ssg\s+landers|nc\s+dinos|kt\s+wiz|samsung\s+lions)\b|(?:sign|signs|signed|agree|agrees|agreed)\s+(?:with|in)\s+(?:japan|korea)|mexican\s+league|independent\s+league|in\s+agreement\s+with\s+.*on\s+coaching|hires\s+|hire\s+|manager\s+|coach|front\s+office|general\s+manager|best\s+fits\s+for|chat\s+transcript)/i;
 
 const DEAL_ACTION_RE =
   /\b(sign|signs|signed|re-sign|re-signs|re-signed|agree|agrees|agreed|extend|extends|extended|extension|avoids?\s+arbitration)\b/i;
@@ -351,7 +351,7 @@ function parseMoneyTokenToMillions(numStr, unitStr) {
 function stripNoteDatelinePrefix(text) {
   return String(text || '')
     .replace(
-      /^(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z.]*\s+\d{1,2}(?:,\s*\d{4})?\s*[:\-–—]\s*|\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?)\s*(?:[A-Z]{2,3}\s*)?[:\-–—]?\s*|\d{1,2}\s*:\s*)+/i,
+      /^(?:(?:TODAY|YESTERDAY|UPDATED?|BREAKING|EARLIER)\s*[:\-–—]\s*|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z.]*\s+\d{1,2}(?:,\s*(?:\d{4}|\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?)))?\s*[:\-–—]\s*|\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?)\s*(?:[A-Z]{2,3}\s*)?[:\-–—]?\s*|\d{1,2}\s*:\s*)+/i,
       ''
     )
     .trim();
@@ -442,7 +442,7 @@ function extractPairedDealFromText(text) {
 function extractExplicitGuaranteeFromText(text) {
   const s = String(text || '');
   const patterns = [
-    /\b(?:total\s+guarantee\s+of|guarantee\s+of|guaranteed\s+(?:at\s+)?|contract\s+worth|deal\s+worth|extension\s+worth|worth|valued\s+at)\s+\$(\d+(?:,\d{3})*(?:\.\d+)?)[-\s]*(MM|M|million|B|billion|K|thousand)?\b/gi,
+    /\b(?:total\s+guarantee\s+of|guarantee\s+of|guaranteed\s+(?:at\s+)?|contract\s+worth|deal\s+worth|extension\s+worth|worth|valued\s+at)\s+(?:(?:a|an)\s+)?(?:(?:guaranteed|total|base|minimum|reported)\s+)?\$(\d+(?:,\d{3})*(?:\.\d+)?)[-\s]*(MM|M|million|B|billion|K|thousand)?\b/gi,
     /\$(\d+(?:,\d{3})*(?:\.\d+)?)[-\s]*(MM|M|million|B|billion|K|thousand)?\s+(?:total\s+)?(?:guarantee|guaranteed|contract|deal|extension)\b/gi,
   ];
   for (const re of patterns) {
@@ -516,7 +516,8 @@ function pickBestContractNote(title, description, bodyText, playerName = '') {
     (s, idx) => s.length >= 25 && isSentenceOwnedBySubject(s, playerName, idx)
   );
 
-  // Prefer a subject-owned sentence that states the paired contract terms (e.g. "five-year, $125MM")
+  // Prefer a subject-owned sentence that states paired contract terms ("five-year, $125MM")
+  // or an explicit guarantee ("deal is worth a guaranteed $72MM"), skipping pure press-release quotes
   const pairedSentence = ownedSentences.find((s) => Boolean(extractPairedDealFromText(s)));
   if (pairedSentence) {
     return pairedSentence.length > 180
@@ -524,11 +525,21 @@ function pickBestContractNote(title, description, bodyText, playerName = '') {
       : pairedSentence;
   }
 
-  // Otherwise use the first clean opening sentence about this signing
-  if (ownedSentences[0]) {
-    return ownedSentences[0].length > 180
-      ? `${ownedSentences[0].slice(0, 180).trim()}...`
-      : ownedSentences[0];
+  const guaranteeSentence = ownedSentences.find((s) => Boolean(extractExplicitGuaranteeFromText(s)));
+  if (guaranteeSentence) {
+    return guaranteeSentence.length > 180
+      ? `${guaranteeSentence.slice(0, 180).trim()}...`
+      : guaranteeSentence;
+  }
+
+  // Otherwise use the first clean non-quote opening sentence about this signing
+  const bestLead =
+    ownedSentences.find((s) => !/^["“']/.test(s) && !/^The financial breakdown/i.test(s)) ||
+    ownedSentences[0];
+  if (bestLead) {
+    return bestLead.length > 180
+      ? `${bestLead.slice(0, 180).trim()}...`
+      : bestLead;
   }
 
   const fallback = stripNoteDatelinePrefix(String(description || bodyText || ''));
