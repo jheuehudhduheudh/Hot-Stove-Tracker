@@ -1206,6 +1206,7 @@ export default function App() {
   // League Leaders state
   const [leadersSeason, setLeadersSeason] = useState(String(LATEST_MLB_SEASON));
   const [leadersGroup, setLeadersGroup] = useState('hitting');
+  const [leadersLeague, setLeadersLeague] = useState('ALL'); // 'ALL' | 'AL' | 'NL'
   const [leadersData, setLeadersData] = useState({ hitting: [], pitching: [] });
   const [loadingLeaders, setLoadingLeaders] = useState(false);
 
@@ -1558,6 +1559,21 @@ export default function App() {
     }
   };
 
+  const openCompareWithPlayerId = (playerId, e) => {
+    if (e) e.stopPropagation();
+    if (!playerId) return;
+    setSelectedPlayer(null);
+    setProfileOpen(false);
+    setSelectedGamePk(null);
+    setCompareOpen(true);
+    setCompareSearchQuery('');
+    setCompareSearchResults([]);
+    setComparePlayers([null, null]);
+    setComparePickSlot(1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    loadComparePlayer(0, playerId);
+  };
+
   const changeCompareSavantYear = (yr) => {
     setCompareSavantYear(String(yr));
     if (comparePlayers[0]?.id) loadComparePlayer(0, comparePlayers[0].id, yr);
@@ -1712,11 +1728,13 @@ export default function App() {
     }
   };
 
-  const fetchLeaders = async (seasonParam = leadersSeason) => {
+  const fetchLeaders = async (seasonParam = leadersSeason, leagueParam = leadersLeague) => {
     const reqId = ++leadersReqIdRef.current;
     setLoadingLeaders(true);
     try {
-      const res = await fetch(`/api/season?type=leaders&season=${encodeURIComponent(seasonParam)}`);
+      const res = await fetch(
+        `/api/season?type=leaders&season=${encodeURIComponent(seasonParam)}&league=${encodeURIComponent(leagueParam)}`
+      );
       if (res.ok && leadersReqIdRef.current === reqId) {
         const data = await res.json();
         setLeadersData({
@@ -2190,9 +2208,9 @@ export default function App() {
 
   useEffect(() => {
     if (activeTab === 'leaders') {
-      fetchLeaders(leadersSeason);
+      fetchLeaders(leadersSeason, leadersLeague);
     }
-  }, [activeTab, leadersSeason]);
+  }, [activeTab, leadersSeason, leadersLeague]);
 
   useEffect(() => {
     if (activeTab !== 'news') return undefined;
@@ -4822,6 +4840,9 @@ export default function App() {
 
                     const isReportedArticleCard = tx.status === 'REPORTED' && Boolean(tx.source_url);
                     const cleanSourceLabel = formatSourceLabel(tx.source_name, tx.status);
+                    const isMarqueeDeal =
+                      Number(tx.total_value_millions || 0) >= 50 ||
+                      Number(tx.contract_years || 0) >= 5;
                     return (
                       <article
                         key={tx.id}
@@ -4833,12 +4854,23 @@ export default function App() {
                               }
                             : undefined
                         }
-                        className={`group relative overflow-hidden rounded-xl border border-slate-200/90 dark:border-white/[0.075] bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-white/[0.15] transition-colors ${
+                        style={
+                          isMarqueeDeal
+                            ? {
+                                backgroundImage: `linear-gradient(105deg, ${destTeam.color}${darkMode ? '22' : '12'} 0%, transparent 48%)`,
+                              }
+                            : undefined
+                        }
+                        className={`group relative overflow-hidden rounded-xl border bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-white/[0.18] transition-colors ${
+                          isMarqueeDeal
+                            ? 'border-slate-300/90 dark:border-white/[0.13]'
+                            : 'border-slate-200/90 dark:border-white/[0.075]'
+                        } ${
                           compactFeed ? 'px-3.5 py-2.5' : 'px-4 py-3.5 sm:px-5 sm:py-4'
                         } ${isReportedArticleCard ? 'cursor-pointer' : ''}`}
                       >
                         <div
-                          className="absolute left-0 top-0 bottom-0 w-[3px]"
+                          className={`absolute left-0 top-0 bottom-0 ${isMarqueeDeal ? 'w-1' : 'w-[3px]'}`}
                           style={{ backgroundColor: destTeam.color }}
                         />
                         <div className="pl-2">
@@ -4873,6 +4905,12 @@ export default function App() {
                               >
                                 {badgeLabel}
                               </span>
+
+                              {isMarqueeDeal && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/25">
+                                  <Flame className="w-2.5 h-2.5" /> Major Deal
+                                </span>
+                              )}
 
                               {!tx.is_major_league && (
                                 <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-slate-200/80 dark:bg-slate-800 text-slate-500">
@@ -5323,56 +5361,71 @@ export default function App() {
                     View all
                   </button>
                 </div>
-                <div className="space-y-1">
-                  {spendingLeaderboard.slice(0, 5).map((row) => {
-                    const isClubFiltered = selectedTeams.length === 1 && selectedTeams[0] === row.team.abbr;
-                    return (
-                      <div
-                        key={row.team.abbr}
-                        className={`group flex items-center justify-between gap-1 rounded-lg px-1.5 py-1 transition ${
-                          isClubFiltered
-                            ? 'bg-sky-500/10 ring-1 ring-sky-500/30'
-                            : 'hover:bg-slate-100 dark:hover:bg-slate-800/70'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => openTeamHub(row.team.abbr)}
-                          title={`Open ${row.team.name} Hub`}
-                          className="flex items-center gap-2 min-w-0 flex-1 text-left"
+                <div className="space-y-1.5">
+                  {(() => {
+                    const topFive = spendingLeaderboard.slice(0, 5);
+                    const maxSpend = Math.max(1, ...topFive.map((r) => r.totalMillions || 0));
+                    return topFive.map((row) => {
+                      const isClubFiltered = selectedTeams.length === 1 && selectedTeams[0] === row.team.abbr;
+                      const barPct = row.totalMillions > 0 ? Math.max(8, Math.round((row.totalMillions / maxSpend) * 100)) : 0;
+                      return (
+                        <div
+                          key={row.team.abbr}
+                          className={`group rounded-lg px-1.5 py-1.5 transition space-y-1.5 ${
+                            isClubFiltered
+                              ? 'bg-sky-500/10 ring-1 ring-sky-500/30'
+                              : 'hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                          }`}
                         >
-                          <span className="w-5 h-5 rounded bg-slate-900 border border-white/10 flex items-center justify-center p-0.5 shrink-0">
-                            <TeamLogo abbr={row.team.abbr} size="xs" className="!w-4 !h-4" />
-                          </span>
-                          <span className="text-xs font-bold truncate">{row.team.short}</span>
-                        </button>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <span
-                            className="font-stat text-xs font-extrabold"
-                            title={row.totalMillions > 0 ? formatExactMillionsTooltip(row.totalMillions) : undefined}
-                          >
-                            {row.totalMillions > 0 ? formatMoneyMillions(row.totalMillions) : `${row.totalMoves} moves`}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMyTeamsOnlyActive(false);
-                              setSelectedTeams(isClubFiltered ? [] : [row.team.abbr]);
-                            }}
-                            title={isClubFiltered ? `Clear ${row.team.short} feed filter` : `Filter feed to ${row.team.short}`}
-                            aria-label={`Filter feed to ${row.team.short}`}
-                            className={`p-1 rounded transition ${
-                              isClubFiltered
-                                ? 'bg-sky-500/20 text-sky-500 opacity-100'
-                                : 'text-slate-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-sky-500 hover:bg-slate-200/70 dark:hover:bg-slate-700/60'
-                            }`}
-                          >
-                            <Filter className="w-3 h-3" />
-                          </button>
+                          <div className="flex items-center justify-between gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openTeamHub(row.team.abbr)}
+                              title={`Open ${row.team.name} Hub`}
+                              className="flex items-center gap-2 min-w-0 flex-1 text-left"
+                            >
+                              <span className="w-5 h-5 rounded bg-slate-900 border border-white/10 flex items-center justify-center p-0.5 shrink-0">
+                                <TeamLogo abbr={row.team.abbr} size="xs" className="!w-4 !h-4" />
+                              </span>
+                              <span className="text-xs font-bold truncate">{row.team.short}</span>
+                            </button>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span
+                                className="font-stat text-xs font-extrabold"
+                                title={row.totalMillions > 0 ? formatExactMillionsTooltip(row.totalMillions) : undefined}
+                              >
+                                {row.totalMillions > 0 ? formatMoneyMillions(row.totalMillions) : `${row.totalMoves} moves`}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMyTeamsOnlyActive(false);
+                                  setSelectedTeams(isClubFiltered ? [] : [row.team.abbr]);
+                                }}
+                                title={isClubFiltered ? `Clear ${row.team.short} feed filter` : `Filter feed to ${row.team.short}`}
+                                aria-label={`Filter feed to ${row.team.short}`}
+                                className={`p-1 rounded transition ${
+                                  isClubFiltered
+                                    ? 'bg-sky-500/20 text-sky-500 opacity-100'
+                                    : 'text-slate-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-sky-500 hover:bg-slate-200/70 dark:hover:bg-slate-700/60'
+                                }`}
+                              >
+                                <Filter className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                          {barPct > 0 && (
+                            <div className="h-1 w-full rounded-full bg-slate-200/70 dark:bg-white/[0.06] overflow-hidden">
+                              <div
+                                className="h-full rounded-full animate-bar-grow"
+                                style={{ width: `${barPct}%`, backgroundColor: row.team.color }}
+                              />
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    });
+                  })()}
                 </div>
               </div>
 
@@ -5468,22 +5521,27 @@ export default function App() {
             lockout: {
               label: 'Lockout & CBA',
               badge: 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30',
+              accent: '#e11d48',
             },
             signings: {
               label: 'Signings & FA',
               badge: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30',
+              accent: '#10b981',
             },
             trades: {
               label: 'Trades & Rumors',
               badge: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30',
+              accent: '#f59e0b',
             },
             injuries: {
               label: 'Injuries & Roster',
               badge: 'bg-purple-500/15 text-purple-600 dark:text-purple-300 border border-purple-500/30',
+              accent: '#a855f7',
             },
             league: {
               label: 'League News',
               badge: 'bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300',
+              accent: '#52525b',
             },
           };
 
@@ -5665,21 +5723,46 @@ export default function App() {
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {/* Featured Top Story */}
+                  {/* Featured Top Story — Editorial Hero Banner */}
                   {featuredArticle && (() => {
                     const catInfo = NEWS_CAT_META[featuredArticle.category] || NEWS_CAT_META.league;
                     const showFeaturedImg = Boolean(
                       featuredArticle.imageUrl && !failedNewsImages.has(featuredArticle.id)
                     );
+                    const leadTeamAbbr = featuredArticle.teams?.[0] || null;
+                    const leadTeam = leadTeamAbbr ? getTeamInfo(leadTeamAbbr) : null;
+                    const heroColor = leadTeam ? leadTeam.color : catInfo.accent || '#991b1b';
+                    const isEditorialBanner = !showFeaturedImg;
                     return (
                       <article
                         onClick={(e) => {
                           if (e.target.closest('a, button')) return;
                           window.open(featuredArticle.url, '_blank', 'noopener,noreferrer');
                         }}
-                        className="group cursor-pointer rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-500/50 shadow-sm overflow-hidden transition"
+                        style={
+                          isEditorialBanner
+                            ? { background: `linear-gradient(135deg, ${heroColor} 0%, #111113 125%)` }
+                            : undefined
+                        }
+                        className={`group relative cursor-pointer rounded-xl border shadow-sm overflow-hidden transition ${
+                          isEditorialBanner
+                            ? 'border-white/15 text-white hover:border-white/30'
+                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-500/50'
+                        }`}
                       >
-                        <div className={`grid grid-cols-1 ${showFeaturedImg ? 'md:grid-cols-12' : ''}`}>
+                        {isEditorialBanner && (
+                          <>
+                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/45 via-black/25 to-black/15" />
+                            {leadTeam && (
+                              <TeamLogo
+                                abbr={leadTeam.abbr}
+                                size="xl"
+                                className="pointer-events-none absolute -right-4 -bottom-6 !w-44 !h-44 opacity-[0.14]"
+                              />
+                            )}
+                          </>
+                        )}
+                        <div className={`relative grid grid-cols-1 ${showFeaturedImg ? 'md:grid-cols-12' : ''}`}>
                           {showFeaturedImg && (
                             <div className="md:col-span-5 bg-slate-950 overflow-hidden max-h-64 md:max-h-none">
                               <img
@@ -5692,22 +5775,34 @@ export default function App() {
                               />
                             </div>
                           )}
-                          <div className={`${showFeaturedImg ? 'md:col-span-7' : ''} p-5 flex flex-col justify-between gap-3`}>
+                          <div className={`${showFeaturedImg ? 'md:col-span-7' : ''} p-5 sm:p-6 flex flex-col justify-between gap-3`}>
                             <div className="space-y-2.5">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-red-600 text-white">
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-red-600 text-white shadow-sm">
                                     Latest Story
                                   </span>
-                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${catInfo.badge}`}>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                                      isEditorialBanner
+                                        ? 'bg-white/15 text-white border border-white/20 backdrop-blur-sm'
+                                        : catInfo.badge
+                                    }`}
+                                  >
                                     {catInfo.label}
                                   </span>
-                                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                                  <span
+                                    className={`text-[11px] font-bold ${
+                                      isEditorialBanner ? 'text-white/80' : 'text-slate-500 dark:text-slate-400'
+                                    }`}
+                                  >
                                     {featuredArticle.source}
                                   </span>
                                 </div>
                                 <span
-                                  className="text-[11px] font-semibold text-slate-400"
+                                  className={`text-[11px] font-semibold ${
+                                    isEditorialBanner ? 'text-white/75' : 'text-slate-400'
+                                  }`}
                                   title={formatSafeCardDate(featuredArticle.publishedAt)}
                                 >
                                   {formatRelativeCardTime(featuredArticle.publishedAt)}
@@ -5718,19 +5813,29 @@ export default function App() {
                                 href={featuredArticle.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="block text-lg sm:text-xl font-extrabold leading-snug group-hover:text-sky-500 transition"
+                                className={`block text-lg sm:text-2xl font-black leading-snug transition ${
+                                  isEditorialBanner ? 'text-white group-hover:underline' : 'group-hover:text-sky-500'
+                                }`}
                               >
                                 {featuredArticle.title}
                               </a>
 
                               {featuredArticle.summary && (
-                                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-3">
+                                <p
+                                  className={`text-xs sm:text-sm leading-relaxed line-clamp-3 max-w-3xl ${
+                                    isEditorialBanner ? 'text-white/85' : 'text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
                                   {featuredArticle.summary}
                                 </p>
                               )}
                             </div>
 
-                            <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800/80">
+                            <div
+                              className={`pt-2.5 flex flex-wrap items-center justify-between gap-2 border-t ${
+                                isEditorialBanner ? 'border-white/15' : 'border-slate-100 dark:border-slate-800/80'
+                              }`}
+                            >
                               <div className="flex flex-wrap items-center gap-1.5">
                                 {(featuredArticle.teams || []).map((abbr) => {
                                   const t = getTeamInfo(abbr);
@@ -5742,7 +5847,7 @@ export default function App() {
                                         e.stopPropagation();
                                         openTeamHub(abbr);
                                       }}
-                                      className="px-2 py-0.5 rounded text-[10px] font-black shadow-sm hover:opacity-85 transition"
+                                      className="px-2 py-0.5 rounded text-[10px] font-black shadow-sm hover:opacity-85 transition border border-white/15"
                                       style={getTeamBadgeStyle(t.color)}
                                       title={`Open ${t.name} Hub`}
                                     >
@@ -5751,7 +5856,11 @@ export default function App() {
                                   );
                                 })}
                                 {featuredArticle.author && (
-                                  <span className="text-[11px] text-slate-400 font-medium">
+                                  <span
+                                    className={`text-[11px] font-medium ${
+                                      isEditorialBanner ? 'text-white/75' : 'text-slate-400'
+                                    }`}
+                                  >
                                     By {featuredArticle.author}
                                   </span>
                                 )}
@@ -5761,11 +5870,15 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={(e) => copyNewsUrl(featuredArticle, e)}
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold text-slate-400 hover:text-sky-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-bold transition ${
+                                    isEditorialBanner
+                                      ? 'text-white/80 hover:text-white hover:bg-white/15'
+                                      : 'text-slate-400 hover:text-sky-500 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                  }`}
                                   title="Copy article link"
                                 >
                                   {copiedNewsId === featuredArticle.id ? (
-                                    <Check className="w-3 h-3 text-emerald-500" />
+                                    <Check className="w-3 h-3 text-emerald-400" />
                                   ) : (
                                     <Copy className="w-3 h-3" />
                                   )}
@@ -5775,7 +5888,9 @@ export default function App() {
                                   href={featuredArticle.url}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-xs font-bold text-sky-500 hover:underline"
+                                  className={`inline-flex items-center gap-1 text-xs font-bold hover:underline ${
+                                    isEditorialBanner ? 'text-white' : 'text-sky-500'
+                                  }`}
                                 >
                                   <span>Read Article</span>
                                   <ExternalLink className="w-3.5 h-3.5" />
@@ -5793,6 +5908,8 @@ export default function App() {
                     {gridArticles.map((art) => {
                       const catInfo = NEWS_CAT_META[art.category] || NEWS_CAT_META.league;
                       const showImg = Boolean(art.imageUrl && !failedNewsImages.has(art.id));
+                      const accentTeam = art.teams?.[0] ? getTeamInfo(art.teams[0]) : null;
+                      const stripColor = accentTeam ? accentTeam.color : catInfo.accent || '#52525b';
                       return (
                         <article
                           key={art.id}
@@ -5800,8 +5917,12 @@ export default function App() {
                             if (e.target.closest('a, button')) return;
                             window.open(art.url, '_blank', 'noopener,noreferrer');
                           }}
-                          className="group cursor-pointer flex flex-col justify-between p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-500/50 shadow-sm transition gap-3"
+                          className="group relative overflow-hidden cursor-pointer flex flex-col justify-between p-4 pl-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-500/50 shadow-sm transition gap-3"
                         >
+                          <div
+                            className="absolute left-0 top-0 bottom-0 w-[3px] opacity-80 group-hover:opacity-100 transition-opacity"
+                            style={{ backgroundColor: stripColor }}
+                          />
                           <div className="flex items-start gap-3.5">
                             <div className="min-w-0 flex-1 space-y-1.5">
                               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -6040,11 +6161,46 @@ export default function App() {
                 }))}
               />
 
-              {!loadingFreeAgents && freeAgents.length > 0 && (
+              {!loadingFreeAgents && freeAgents.length > 0 && (() => {
+                const isCurrentClass = String(selectedFaClass) === String(LATEST_OFFSEASON_START);
+                const snapUnsigned = freeAgents.filter((f) => {
+                  if (f.isSigned) return false;
+                  if (isCurrentClass) {
+                    if (f.playerId && reportedSignedByPlayer.byId.has(Number(f.playerId))) return false;
+                    if (f.fullName && reportedSignedByPlayer.byName.has(normalizePlayerNameKey(f.fullName))) return false;
+                  }
+                  return true;
+                });
+                const eliteCount = snapUnsigned.filter((f) => f.tier === 'Elite').length;
+                const topTierCount = snapUnsigned.filter((f) => f.tier === 'Top Tier').length;
+                const pitcherCount = snapUnsigned.filter((f) => ['P', 'SP', 'RP', 'RHP', 'LHP'].includes(f.position)).length;
+                const hitterCount = snapUnsigned.length - pitcherCount;
+                return (
                 <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
-                    Showing <strong className="text-slate-800 dark:text-slate-100">{filteredFreeAgents.length}</strong> of {freeAgents.length} {selectedFaClass} free agents
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                      Showing <strong className="text-slate-800 dark:text-slate-100">{filteredFreeAgents.length}</strong> of {freeAgents.length}
+                    </span>
+                    <span className="hidden sm:inline text-slate-300 dark:text-slate-700">•</span>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="font-stat px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 font-bold">
+                        {snapUnsigned.length} Unsigned
+                      </span>
+                      {eliteCount > 0 && (
+                        <span className="font-stat px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-600 dark:text-purple-300 border border-purple-500/25 font-bold">
+                          {eliteCount} Elite
+                        </span>
+                      )}
+                      {topTierCount > 0 && (
+                        <span className="font-stat px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/25 font-bold">
+                          {topTierCount} Top Tier
+                        </span>
+                      )}
+                      <span className="hidden md:inline font-stat text-slate-400 font-semibold">
+                        {pitcherCount} P / {hitterCount} Hitters
+                      </span>
+                    </div>
+                  </div>
                   {(faSearch.trim() || faPositionFilter !== 'ALL' || watchlistOnly || faSignedFilter !== 'ALL') && (
                     <button
                       type="button"
@@ -6060,7 +6216,8 @@ export default function App() {
                     </button>
                   )}
                 </div>
-              )}
+                );
+              })()}
             </div>
 
             {loadingFreeAgents ? (
@@ -6110,10 +6267,22 @@ export default function App() {
                     <div
                       key={fa.playerId || idx}
                       onClick={() => openPlayerModal(fa.playerId, fa.fullName, fa.lastTeam)}
-                      className={`group rounded-lg border bg-white dark:bg-slate-900 flex flex-col justify-between hover:border-sky-500/50 cursor-pointer transition shadow-sm overflow-hidden ${
-                        pinned ? 'border-amber-500/45' : 'border-slate-200 dark:border-slate-800'
+                      className={`group relative rounded-xl border bg-white dark:bg-slate-900 flex flex-col justify-between hover:border-sky-500/50 cursor-pointer transition shadow-sm overflow-hidden ${
+                        pinned
+                          ? 'border-amber-500/45'
+                          : fa.tier === 'Elite'
+                          ? 'border-purple-500/35 dark:border-purple-400/25'
+                          : fa.tier === 'Top Tier'
+                          ? 'border-amber-500/25 dark:border-amber-400/20'
+                          : 'border-slate-200 dark:border-slate-800'
                       }`}
                     >
+                      {fa.tier === 'Elite' && (
+                        <div className="h-[2.5px] w-full bg-gradient-to-r from-purple-500 via-fuchsia-500 to-purple-500/30" />
+                      )}
+                      {fa.tier === 'Top Tier' && (
+                        <div className="h-[2.5px] w-full bg-gradient-to-r from-amber-500 via-orange-400 to-amber-500/30" />
+                      )}
                       <div className="p-3.5 flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
                           <PlayerAvatar
@@ -6182,6 +6351,17 @@ export default function App() {
 
                         <div className="flex flex-col items-end gap-1.5 shrink-0">
                           <div className="flex items-center gap-1">
+                            {fa.playerId && (
+                              <button
+                                type="button"
+                                onClick={(e) => openCompareWithPlayerId(fa.playerId, e)}
+                                title={`Compare ${fa.fullName} side-by-side`}
+                                aria-label={`Compare ${fa.fullName}`}
+                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-400 hover:text-sky-500 hover:border-sky-500/40 transition"
+                              >
+                                <Scale className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             {fa.playerId && (
                               <button
                                 type="button"
@@ -6314,28 +6494,90 @@ export default function App() {
 
               {loadingScores ? (
                 <CardsGridSkeleton count={6} label={`Loading MLB scoreboard for ${scoreDate}`} />
-              ) : games.length === 0 ? (
-                <div className="p-6 rounded-lg border border-dashed border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-900 text-center space-y-3">
-                  <div className="space-y-1">
-                    <p className="text-sm font-bold text-slate-600 dark:text-slate-300">
-                      No MLB games scheduled for {scoreDate}
-                    </p>
-                    <p className="text-xs text-slate-400">
-                      Jump to a recent 2026 showcase date to inspect Box Scores, Scoring Plays &amp; Official Video Highlights:
-                    </p>
+              ) : games.length === 0 ? (() => {
+                const nowMs = Date.now();
+                const springDate = new Date('2027-02-19T18:00:00Z');
+                const openingDayDate = new Date('2027-03-25T17:00:00Z');
+                const daysToSpring = Math.ceil((springDate.getTime() - nowMs) / (1000 * 60 * 60 * 24));
+                const daysToOpening = Math.ceil((openingDayDate.getTime() - nowMs) / (1000 * 60 * 60 * 24));
+                const showCountdown = daysToOpening > 0;
+                const showcaseCards = [
+                  { label: '2026 WS Game 5', sub: 'MIL @ TB', date: '2026-10-28', away: 'MIL', home: 'TB' },
+                  { label: '2026 WS Game 4', sub: '12-Inning Classic', date: '2026-10-27', away: 'MIL', home: 'TB' },
+                  { label: 'July 4, 2026', sub: 'Full 15-Game Slate', date: '2026-07-04', away: null, home: null },
+                  { label: '2026 Opening Day', sub: 'Season Opener', date: '2026-03-28', away: null, home: null },
+                ];
+                return (
+                <div className="relative overflow-hidden p-5 sm:p-6 rounded-xl border border-slate-200 dark:border-white/[0.09] bg-white dark:bg-slate-900 shadow-sm space-y-4">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300">
+                        <Calendar className="w-3 h-3 text-sky-500" />
+                        <span>{showCountdown ? 'Offseason Schedule' : 'MLB Off-Day'}</span>
+                      </div>
+                      <h3 className="text-base sm:text-lg font-extrabold text-slate-800 dark:text-slate-100">
+                        No MLB games scheduled for {scoreDate}
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Jump to a classic 2026 showcase date below to explore full Box Scores, Scoring Plays &amp; Official Video Highlights.
+                      </p>
+                    </div>
+
+                    {showCountdown && (
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        {daysToSpring > 0 && (
+                          <div className="px-3.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 text-center min-w-[104px]">
+                            <div className="font-stat text-lg font-black text-amber-500 leading-tight">{daysToSpring}d</div>
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Spring Training</div>
+                          </div>
+                        )}
+                        <div className="px-3.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 text-center min-w-[104px]">
+                          <div className="font-stat text-lg font-black text-emerald-500 leading-tight">{daysToOpening}d</div>
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-0.5">Opening Day*</div>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    {QUICK_JUMP_DATES.map((q) => (
+
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1">
+                    {showcaseCards.map((q) => (
                       <button
                         key={q.date}
+                        type="button"
                         onClick={() => setScoreDate(q.date)}
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-sky-600 hover:text-white transition"
+                        className="group p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 hover:border-sky-500/50 text-left transition flex items-center justify-between gap-2"
                       >
-                        {q.label}
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold truncate group-hover:text-sky-500 transition">
+                            {q.label}
+                          </div>
+                          <div className="text-[10px] text-slate-400 font-semibold truncate mt-0.5">
+                            {q.sub}
+                          </div>
+                        </div>
+                        {q.away && q.home ? (
+                          <div className="flex items-center -space-x-1 shrink-0">
+                            <span className="w-6 h-6 rounded-full bg-slate-900 border border-white/15 flex items-center justify-center p-0.5">
+                              <TeamLogo abbr={q.away} size="xs" className="!w-4 !h-4" />
+                            </span>
+                            <span className="w-6 h-6 rounded-full bg-slate-900 border border-white/15 flex items-center justify-center p-0.5">
+                              <TeamLogo abbr={q.home} size="xs" className="!w-4 !h-4" />
+                            </span>
+                          </div>
+                        ) : (
+                          <Play className="w-3.5 h-3.5 text-slate-400 group-hover:text-sky-500 shrink-0 transition" />
+                        )}
                       </button>
                     ))}
                   </div>
+                  {showCountdown && (
+                    <p className="text-[10px] text-slate-400">
+                      *2027 MLB schedule dates (Feb 19 Spring Training, Mar 25 Opening Day) subject to CBA resolution.
+                    </p>
+                  )}
                 </div>
+                );
+              })()
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
                   {games.map((g) => {
@@ -6451,6 +6693,7 @@ export default function App() {
                     options={[
                       { id: 'divisions', label: 'Divisions' },
                       { id: 'wildCard', label: 'Wild Card' },
+                      { id: 'playoffs', label: 'Playoff Picture' },
                     ]}
                   />
 
@@ -6460,7 +6703,133 @@ export default function App() {
 
               {loadingStandings ? (
                 <StandingsSkeleton label={`Loading ${standingsSeason} MLB standings`} />
-              ) : (
+              ) : standingsView === 'playoffs' ? (() => {
+                const buildLeagueBracket = (lgKey, lgLabel) => {
+                  const divWinners = (standingsData.divisions || [])
+                    .filter((d) => String(d.divisionName || '').startsWith(lgKey))
+                    .map((d) => ({
+                      ...(d.teams?.[0] || {}),
+                      divName: d.divisionName,
+                    }))
+                    .filter((t) => t.abbr)
+                    .sort((a, b) => parseFloat(b.pct || 0) - parseFloat(a.pct || 0) || (b.wins || 0) - (a.wins || 0));
+
+                  const wcBlock = (standingsData.wildCard || []).find((w) => w.league === lgKey);
+                  const divWinnerSet = new Set(divWinners.map((t) => t.abbr));
+                  const wcTeams = (wcBlock?.teams || [])
+                    .filter((t) => t.abbr && !divWinnerSet.has(t.abbr))
+                    .slice(0, 3);
+
+                  const seeds = [...divWinners.slice(0, 3), ...wcTeams].map((t, idx) => ({
+                    ...t,
+                    seed: idx + 1,
+                    isDivWinner: idx < 3,
+                  }));
+                  return { lgKey, lgLabel, seeds };
+                };
+
+                const brackets = [
+                  buildLeagueBracket('AL', 'American League'),
+                  buildLeagueBracket('NL', 'National League'),
+                ];
+
+                const renderSeedRow = (team, badgeText = null) => {
+                  if (!team) return null;
+                  const info = getTeamInfo(team.abbr);
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => openTeamHub(team.abbr)}
+                      className="w-full p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 hover:border-sky-500/50 flex items-center justify-between gap-2 text-left transition"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="font-stat w-5 h-5 rounded text-[10px] font-black flex items-center justify-center shrink-0"
+                          style={getTeamBadgeStyle(info.color)}
+                        >
+                          {team.seed}
+                        </span>
+                        <span className="w-6 h-6 rounded bg-slate-900 border border-white/10 flex items-center justify-center p-0.5 shrink-0">
+                          <TeamLogo abbr={team.abbr} size="xs" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold truncate">{info.short}</div>
+                          <div className="text-[10px] text-slate-400 font-semibold">
+                            {team.isDivWinner ? team.divName : 'Wild Card'}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {badgeText && (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-emerald-500/15 text-emerald-500">
+                            {badgeText}
+                          </span>
+                        )}
+                        <span className="font-stat text-xs font-bold tabular-nums">
+                          {team.wins}-{team.losses}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                };
+
+                return (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {brackets.map(({ lgKey, lgLabel, seeds }) => (
+                      <div
+                        key={lgKey}
+                        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm"
+                      >
+                        <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex items-center justify-between">
+                          <h3 className="font-extrabold text-sm flex items-center gap-2">
+                            <Trophy className="w-4 h-4 text-amber-400" />
+                            <span>{lgLabel} Postseason Picture</span>
+                          </h3>
+                          <span className="font-stat text-[11px] font-bold text-slate-400">{standingsSeason}</span>
+                        </div>
+                        {seeds.length < 6 ? (
+                          <div className="p-8 text-center text-xs text-slate-400">
+                            Not enough standings data to build the {standingsSeason} {lgKey} bracket.
+                          </div>
+                        ) : (
+                          <div className="p-4 space-y-4">
+                            <div className="space-y-2">
+                              <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-500">
+                                Division Series Byes (Top 2 Seeds)
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                {renderSeedRow(seeds[0], 'BYE')}
+                                {renderSeedRow(seeds[1], 'BYE')}
+                              </div>
+                            </div>
+                            <div className="space-y-2">
+                              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                                Wild Card Series Matchups (Best of 3)
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div className="p-2.5 rounded-lg border border-slate-200/70 dark:border-slate-800/90 space-y-1.5">
+                                  <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                    Winner plays #{seeds[1]?.seed} {getTeamInfo(seeds[1]?.abbr).short}
+                                  </div>
+                                  {renderSeedRow(seeds[5])}
+                                  {renderSeedRow(seeds[2], 'HOST')}
+                                </div>
+                                <div className="p-2.5 rounded-lg border border-slate-200/70 dark:border-slate-800/90 space-y-1.5">
+                                  <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                    Winner plays #{seeds[0]?.seed} {getTeamInfo(seeds[0]?.abbr).short}
+                                  </div>
+                                  {renderSeedRow(seeds[4])}
+                                  {renderSeedRow(seeds[3], 'HOST')}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })() : (
                 <div className={`grid grid-cols-1 ${standingsView === 'wildCard' ? 'lg:grid-cols-2' : 'lg:grid-cols-2 xl:grid-cols-3'} gap-4`}>
                   {(standingsView === 'wildCard' ? standingsData.wildCard : standingsData.divisions).map((group, idx) => (
                     <div
@@ -6559,6 +6928,18 @@ export default function App() {
               <div className="flex flex-wrap items-center gap-2">
                 <SlidingSegmented
                   variant="surface"
+                  value={leadersLeague}
+                  onChange={setLeadersLeague}
+                  buttonClassName="!px-2.5"
+                  options={[
+                    { id: 'ALL', label: 'MLB' },
+                    { id: 'AL', label: 'AL' },
+                    { id: 'NL', label: 'NL' },
+                  ]}
+                />
+
+                <SlidingSegmented
+                  variant="surface"
                   value={leadersGroup}
                   onChange={setLeadersGroup}
                   options={[
@@ -6636,39 +7017,64 @@ export default function App() {
                         )}
 
                         <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                          {list.slice(1, 10).map((item, idx) => {
-                            const tInfo = getTeamInfo(item.teamAbbr);
-                            const isTied = rankCounts[item.rank] > 1;
-                            return (
-                              <div
-                                key={`${item.playerId}-${idx}`}
-                                onClick={() => openPlayerModal(item.playerId, item.fullName, item.teamAbbr)}
-                                className="px-4 py-2 flex items-center justify-between text-xs hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer transition"
-                              >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <span className="w-7 font-bold text-slate-400 tabular-nums shrink-0">
-                                    {isTied ? `T-${item.rank}` : `${item.rank}.`}
+                          {(() => {
+                            const lowerIsBetter = ['earnedRunAverage', 'whip'].includes(board.category);
+                            const vals = list.map((x) => parseFloat(x.value)).filter((n) => Number.isFinite(n));
+                            const bestVal = vals.length > 0 ? (lowerIsBetter ? Math.min(...vals) : Math.max(...vals)) : 1;
+                            const worstVal = vals.length > 0 ? (lowerIsBetter ? Math.max(...vals) : Math.min(...vals)) : 0;
+                            const spread = Math.max(0.001, Math.abs(bestVal - worstVal));
+
+                            return list.slice(1, 10).map((item, idx) => {
+                              const tInfo = getTeamInfo(item.teamAbbr);
+                              const isTied = rankCounts[item.rank] > 1;
+                              const numVal = parseFloat(item.value);
+                              let barPct = 0;
+                              if (Number.isFinite(numVal)) {
+                                if (lowerIsBetter) {
+                                  barPct = Math.round(25 + ((worstVal - numVal) / spread) * 65);
+                                } else {
+                                  barPct = bestVal > 0 ? Math.round((numVal / bestVal) * 90) : 0;
+                                }
+                                barPct = Math.max(12, Math.min(92, barPct));
+                              }
+                              return (
+                                <div
+                                  key={`${item.playerId}-${idx}`}
+                                  onClick={() => openPlayerModal(item.playerId, item.fullName, item.teamAbbr)}
+                                  className="relative px-4 py-2 flex items-center justify-between text-xs hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer transition overflow-hidden"
+                                >
+                                  {barPct > 0 && (
+                                    <div
+                                      aria-hidden="true"
+                                      className="pointer-events-none absolute inset-y-0 left-0 opacity-[0.06] dark:opacity-[0.09]"
+                                      style={{ width: `${barPct}%`, backgroundColor: tInfo.color }}
+                                    />
+                                  )}
+                                  <div className="relative flex items-center gap-2 min-w-0">
+                                    <span className="w-9 font-stat font-bold text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+                                      {isTied ? `T-${item.rank}` : `${item.rank}.`}
+                                    </span>
+                                    <span className="font-bold truncate">{item.fullName}</span>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openTeamHub(tInfo.abbr);
+                                      }}
+                                      className="px-1.5 py-0.5 rounded text-[10px] font-black shrink-0 shadow-sm hover:opacity-85"
+                                      style={getTeamBadgeStyle(tInfo.color)}
+                                      title={`Open ${tInfo.name} Hub`}
+                                    >
+                                      {tInfo.abbr}
+                                    </button>
+                                  </div>
+                                  <span className="relative font-stat font-extrabold text-slate-700 dark:text-slate-200 ml-2 tabular-nums shrink-0">
+                                    {item.value}
                                   </span>
-                                  <span className="font-bold truncate">{item.fullName}</span>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      openTeamHub(tInfo.abbr);
-                                    }}
-                                    className="px-1.5 py-0.5 rounded text-[10px] font-black shrink-0 shadow-sm hover:opacity-85"
-                                    style={getTeamBadgeStyle(tInfo.color)}
-                                    title={`Open ${tInfo.name} Hub`}
-                                  >
-                                    {tInfo.abbr}
-                                  </button>
                                 </div>
-                                <span className="font-extrabold text-slate-700 dark:text-slate-200 ml-2 tabular-nums">
-                                  {item.value}
-                                </span>
-                              </div>
-                            );
-                          })}
+                              );
+                            });
+                          })()}
                         </div>
                       </div>
                     );
@@ -6681,18 +7087,54 @@ export default function App() {
         {/* Team Hub Tab — Broadcast-Quality Clubhouse & Transaction Hub */}
         {activeTab === 'teamHub' && (
           <div className="space-y-4">
-            <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3 shadow-sm">
-              <div>
-                <h2 className="text-xl font-extrabold">30-Team Clubhouse &amp; Transaction Hub</h2>
-                <p className="text-xs text-slate-500">Official roster, payroll breakdown, Injured List, depth chart &amp; offseason moves</p>
+            <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-extrabold">30-Team Clubhouse &amp; Transaction Hub</h2>
+                  <p className="text-xs text-slate-500">Official roster, team ranks, Injured List, depth chart &amp; offseason moves</p>
+                </div>
+                <TeamDropdown
+                  value={hubTeam}
+                  onChange={(abbr) => {
+                    setHubTeam(abbr);
+                    setHubRosterSearch('');
+                  }}
+                />
               </div>
-              <TeamDropdown
-                value={hubTeam}
-                onChange={(abbr) => {
-                  setHubTeam(abbr);
-                  setHubRosterSearch('');
-                }}
-              />
+              {/* 1-Click 30-Club Cap Logo Strip */}
+              <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {MLB_TEAMS.map((club) => {
+                  const isActiveClub = hubTeam === club.abbr;
+                  return (
+                    <button
+                      key={club.abbr}
+                      type="button"
+                      onClick={() => {
+                        setHubTeam(club.abbr);
+                        setHubRosterSearch('');
+                      }}
+                      title={club.name}
+                      style={isActiveClub ? { borderColor: club.color, backgroundColor: `${club.color}22` } : undefined}
+                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border shrink-0 transition ${
+                        isActiveClub
+                          ? 'shadow-sm'
+                          : 'border-transparent bg-slate-100/70 dark:bg-slate-950/70 hover:border-slate-300 dark:hover:border-slate-700'
+                      }`}
+                    >
+                      <span className="w-5 h-5 rounded bg-slate-900 border border-white/10 flex items-center justify-center p-0.5 shrink-0">
+                        <TeamLogo abbr={club.abbr} size="xs" className="!w-4 !h-4" />
+                      </span>
+                      <span
+                        className={`font-stat text-[10px] font-extrabold ${
+                          isActiveClub ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {club.abbr}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {(() => {
@@ -7708,45 +8150,68 @@ export default function App() {
                                     </div>
                                   </td>
 
-                                  {teamStatsGroup === 'overview' && (
+                                  {teamStatsGroup === 'overview' && (() => {
+                                    const heatPill = (rank) => {
+                                      if (!rank) return '';
+                                      if (rank <= 5) return 'px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-extrabold';
+                                      if (rank >= 26) return 'px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-400 font-bold';
+                                      return '';
+                                    };
+                                    const diffBarPct = Math.min(100, Math.round((Math.abs(t.record.runDiff || 0) / 250) * 100));
+                                    return (
                                     <>
-                                      <td className="py-3 px-2.5 text-right font-bold tabular-nums whitespace-nowrap">
+                                      <td className="py-3 px-2.5 text-right font-stat font-bold tabular-nums whitespace-nowrap">
                                         {t.record.wins}-{t.record.losses}
                                       </td>
-                                      <td className="py-3 px-2.5 text-right font-semibold tabular-nums text-slate-500 dark:text-slate-300">
+                                      <td className="py-3 px-2.5 text-right font-stat font-semibold tabular-nums text-slate-500 dark:text-slate-300">
                                         {fmt3(t.record.winPct)}
                                       </td>
-                                      <td className="py-3 px-2.5 text-right tabular-nums text-slate-500">
+                                      <td className="py-3 px-2.5 text-right font-stat tabular-nums text-slate-500">
                                         {fmt3(t.record.pythWinPct)}
                                       </td>
-                                      <td
-                                        className={`py-3 px-2.5 text-right font-extrabold tabular-nums ${
-                                          t.record.runDiff > 0
-                                            ? 'text-emerald-500'
-                                            : t.record.runDiff < 0
-                                            ? 'text-rose-500'
-                                            : 'text-slate-400'
-                                        }`}
-                                      >
-                                        {t.record.runDiff > 0 ? `+${t.record.runDiff}` : t.record.runDiff}
+                                      <td className="py-3 px-2.5 text-right font-stat tabular-nums">
+                                        <div className="inline-flex flex-col items-end gap-1 min-w-[48px]">
+                                          <span
+                                            className={`font-extrabold ${
+                                              t.record.runDiff > 0
+                                                ? 'text-emerald-500'
+                                                : t.record.runDiff < 0
+                                                ? 'text-rose-500'
+                                                : 'text-slate-400'
+                                            }`}
+                                          >
+                                            {t.record.runDiff > 0 ? `+${t.record.runDiff}` : t.record.runDiff}
+                                          </span>
+                                          <div className="w-12 h-1 rounded-full bg-slate-200/70 dark:bg-white/[0.06] overflow-hidden">
+                                            <div
+                                              className={`h-full rounded-full ${t.record.runDiff >= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                                              style={{ width: `${Math.max(8, diffBarPct)}%` }}
+                                            />
+                                          </div>
+                                        </div>
                                       </td>
-                                      <td className="py-3 px-2.5 text-right tabular-nums">
-                                        {fmt2(t.hitting.runsPerGame)}
+                                      <td className="py-3 px-2.5 text-right font-stat tabular-nums">
+                                        <span className={heatPill(t.ranks?.runs)}>{fmt2(t.hitting.runsPerGame)}</span>
                                       </td>
-                                      <td className="py-3 px-2.5 text-right font-bold tabular-nums text-sky-600 dark:text-sky-400">
-                                        {fmt3(t.hitting.ops)}
+                                      <td className="py-3 px-2.5 text-right font-stat tabular-nums">
+                                        <span className={heatPill(t.ranks?.ops) || 'font-bold text-slate-700 dark:text-slate-200'}>
+                                          {fmt3(t.hitting.ops)}
+                                        </span>
                                       </td>
-                                      <td className="py-3 px-2.5 text-right font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                                        {fmt2(t.pitching.era)}
+                                      <td className="py-3 px-2.5 text-right font-stat tabular-nums">
+                                        <span className={heatPill(t.ranks?.era) || 'font-bold text-slate-700 dark:text-slate-200'}>
+                                          {fmt2(t.pitching.era)}
+                                        </span>
                                       </td>
-                                      <td className="py-3 px-2.5 text-right tabular-nums text-slate-500 dark:text-slate-300">
-                                        {fmt2(t.pitching.whip)}
+                                      <td className="py-3 px-2.5 text-right font-stat tabular-nums text-slate-500 dark:text-slate-300">
+                                        <span className={heatPill(t.ranks?.whip)}>{fmt2(t.pitching.whip)}</span>
                                       </td>
-                                      <td className="py-3 px-2.5 text-right tabular-nums text-slate-500">
-                                        {fmt3(t.fielding.fieldingPct)}
+                                      <td className="py-3 px-2.5 text-right font-stat tabular-nums text-slate-500">
+                                        <span className={heatPill(t.ranks?.fpct)}>{fmt3(t.fielding.fieldingPct)}</span>
                                       </td>
                                     </>
-                                  )}
+                                    );
+                                  })()}
 
                                   {teamStatsGroup === 'hitting' && (
                                     <>
