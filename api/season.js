@@ -185,12 +185,16 @@ async function handleLeaders(req, res) {
     ? Number(req.query.season)
     : getDefaultSeason();
 
+  const rawLeague = String(req.query?.league || 'ALL').toUpperCase();
+  const league = rawLeague === 'AL' || rawLeague === 'NL' ? rawLeague : 'ALL';
+  const leagueParam = league === 'AL' ? '&leagueId=103' : league === 'NL' ? '&leagueId=104' : '';
+
   const hittingCats = 'homeRuns,battingAverage,onBasePlusSlugging,runsBattedIn,stolenBases,hits';
   const pitchingCats = 'earnedRunAverage,whip,strikeouts,saves,wins,inningsPitched';
 
   const [hitRes, pitchRes] = await Promise.all([
-    fetchWithTimeout(`https://statsapi.mlb.com/api/v1/stats/leaders?leaderCategories=${hittingCats}&season=${season}&statGroup=hitting&limit=10`, 4500).catch(() => null),
-    fetchWithTimeout(`https://statsapi.mlb.com/api/v1/stats/leaders?leaderCategories=${pitchingCats}&season=${season}&statGroup=pitching&limit=10`, 4500).catch(() => null),
+    fetchWithTimeout(`https://statsapi.mlb.com/api/v1/stats/leaders?leaderCategories=${hittingCats}&season=${season}&statGroup=hitting&limit=10${leagueParam}`, 4500).catch(() => null),
+    fetchWithTimeout(`https://statsapi.mlb.com/api/v1/stats/leaders?leaderCategories=${pitchingCats}&season=${season}&statGroup=pitching&limit=10${leagueParam}`, 4500).catch(() => null),
   ]);
 
   const hitData = hitRes && hitRes.ok ? await hitRes.json() : { leagueLeaders: [] };
@@ -232,6 +236,7 @@ async function handleLeaders(req, res) {
 
   return res.status(200).json({
     season,
+    league,
     hitting: formatBoard(hitData.leagueLeaders),
     pitching: formatBoard(pitchData.leagueLeaders),
   });
