@@ -297,7 +297,7 @@ function cleanContractNote(raw) {
   if (!decoded) return '';
   return decoded
     .replace(
-      /^(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z.]*\s+\d{1,2}(?:,\s*\d{4})?\s*[:\-–—]\s*|\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?)\s*(?:[A-Z]{2,3}\s*)?[:\-–—]?\s*|\d{1,2}\s*:\s*)+/i,
+      /^(?:(?:TODAY|YESTERDAY|UPDATED?|BREAKING|EARLIER)\s*[:\-–—]\s*|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z.]*\s+\d{1,2}(?:,\s*(?:\d{4}|\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?)))?\s*[:\-–—]\s*|\d{1,2}:\d{2}\s*(?:a\.?m\.?|p\.?m\.?)\s*(?:[A-Z]{2,3}\s*)?[:\-–—]?\s*|\d{1,2}\s*:\s*)+/i,
       ''
     )
     .trim();
@@ -1123,6 +1123,7 @@ export default function App() {
   const [faSignedFilter, setFaSignedFilter] = useState('UNSIGNED');
   const [loadingFreeAgents, setLoadingFreeAgents] = useState(true);
   const [faSearch, setFaSearch] = useState('');
+  const [faSort, setFaSort] = useState('score'); // 'score' | 'age' | 'name'
 
   // Global MLB Player Search state
   const [playerSearchOpen, setPlayerSearchOpen] = useState(false);
@@ -1751,6 +1752,7 @@ export default function App() {
 
   useEffect(() => {
     fetchTransactions(true);
+    fetchNews(false, true);
   }, []);
 
   // Open direct-linked ?player= or ?game= on first load
@@ -1865,6 +1867,23 @@ export default function App() {
         setGlobalPlayerQuery('');
         setGlobalPlayerResults([]);
         return;
+      }
+
+      if (
+        !isTyping &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !playerSearchOpen &&
+        !selectedGamePk &&
+        /^[1-7]$/.test(e.key)
+      ) {
+        const targetTab = MAIN_TAB_ORDER[Number(e.key) - 1];
+        if (targetTab) {
+          e.preventDefault();
+          switchMainTab(targetTab);
+          return;
+        }
       }
 
       if (e.key === 'Escape') {
@@ -2478,9 +2497,18 @@ export default function App() {
     return [...list].sort((a, b) => {
       const aPin = watchlistIds.includes(a.playerId) ? 1 : 0;
       const bPin = watchlistIds.includes(b.playerId) ? 1 : 0;
-      return bPin - aPin;
+      if (bPin !== aPin) return bPin - aPin;
+      if (faSort === 'age') {
+        const aAge = Number.isFinite(Number(a.age)) ? Number(a.age) : 99;
+        const bAge = Number.isFinite(Number(b.age)) ? Number(b.age) : 99;
+        return aAge - bAge || (b.score || 0) - (a.score || 0);
+      }
+      if (faSort === 'name') {
+        return String(a.fullName || '').localeCompare(String(b.fullName || ''));
+      }
+      return (b.score || 0) - (a.score || 0);
     });
-  }, [freeAgents, faPositionFilter, faSearch, watchlistOnly, watchlistIds, faSignedFilter]);
+  }, [freeAgents, reportedSignedByPlayer, faPositionFilter, faSearch, watchlistOnly, watchlistIds, faSignedFilter, faSort]);
 
   const persistMyTeams = (nextTeams, { activateFilter = true, showNotice = false } = {}) => {
     const clean = Array.from(
@@ -2727,11 +2755,11 @@ export default function App() {
                           onClick={() => openBoxScore(g.gamePk)}
                           className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white/80 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 hover:border-sky-500/50 transition shrink-0 font-stat"
                         >
-                          <TeamLogo abbr={aw.abbr} size="xs" className="!w-3.5 !h-3.5" />
+                          <TeamLogo abbr={aw.abbr} size="xs" variant={darkMode ? 'dark' : 'light'} className="!w-3.5 !h-3.5" />
                           <span className="font-bold">{aw.abbr}</span>
                           <span className="text-slate-500">{g.away?.score ?? ''}</span>
                           <span className="text-slate-400">@</span>
-                          <TeamLogo abbr={hm.abbr} size="xs" className="!w-3.5 !h-3.5" />
+                          <TeamLogo abbr={hm.abbr} size="xs" variant={darkMode ? 'dark' : 'light'} className="!w-3.5 !h-3.5" />
                           <span className="font-bold">{hm.abbr}</span>
                           <span className="text-slate-500">{g.home?.score ?? ''}</span>
                           <span className="text-[9px] text-slate-400 uppercase">{g.status}</span>
@@ -2754,7 +2782,7 @@ export default function App() {
                             }
                             className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white/80 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 hover:border-sky-500/50 transition shrink-0"
                           >
-                            <TeamLogo abbr={club.abbr} size="xs" className="!w-3.5 !h-3.5" />
+                            <TeamLogo abbr={club.abbr} size="xs" variant={darkMode ? 'dark' : 'light'} className="!w-3.5 !h-3.5" />
                             <span className="font-stat font-bold text-[10px] text-slate-500 dark:text-slate-400">
                               {club.abbr}
                             </span>
@@ -5149,6 +5177,45 @@ export default function App() {
                 </div>
               </div>
 
+              {newsArticles.length > 0 && (
+                <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-slate-400">
+                      <Newspaper className="w-3.5 h-3.5 text-sky-500" />
+                      <span>{newsCategoryCounts.lockout > 0 ? 'Latest MLB & Lockout News' : 'Latest MLB News'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => switchMainTab('news')}
+                      className="text-xs font-bold text-sky-500 hover:underline"
+                    >
+                      See all
+                    </button>
+                  </div>
+                  <div className="space-y-2.5">
+                    {newsArticles.slice(0, 4).map((art) => (
+                      <a
+                        key={art.id}
+                        href={art.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="group block p-2 -mx-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800/70 transition space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[10px]">
+                          <span className="font-bold text-slate-400 truncate">{art.source}</span>
+                          <span className="text-slate-400 shrink-0">
+                            {formatRelativeCardTime(art.publishedAt)}
+                          </span>
+                        </div>
+                        <div className="text-xs font-bold leading-snug line-clamp-2 group-hover:text-sky-500 transition">
+                          {art.title}
+                        </div>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
@@ -5419,6 +5486,7 @@ export default function App() {
                                 src={featuredArticle.imageUrl}
                                 alt={featuredArticle.title}
                                 loading="lazy"
+                                referrerPolicy="no-referrer"
                                 onError={() => markNewsImageFailed(featuredArticle.id)}
                                 className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
                               />
@@ -5574,6 +5642,7 @@ export default function App() {
                                   src={art.imageUrl}
                                   alt=""
                                   loading="lazy"
+                                  referrerPolicy="no-referrer"
                                   onError={() => markNewsImageFailed(art.id)}
                                   className="w-full h-full object-cover"
                                 />
@@ -5735,6 +5804,17 @@ export default function App() {
                       { id: 'SIGNED', label: 'Signed' },
                     ]}
                   />
+                  <SlidingSegmented
+                    variant="surface"
+                    value={faSort}
+                    onChange={setFaSort}
+                    buttonClassName="!px-2.5 !text-[11px]"
+                    options={[
+                      { id: 'score', label: 'Best' },
+                      { id: 'age', label: 'Youngest' },
+                      { id: 'name', label: 'A–Z' },
+                    ]}
+                  />
                 </div>
 
               </div>
@@ -5834,7 +5914,7 @@ export default function App() {
                                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:border-sky-500/40 border border-transparent text-[10px] font-stat font-bold text-slate-700 dark:text-slate-200 transition"
                                 title="Previous club"
                               >
-                                <TeamLogo abbr={prevTeam.abbr} size="xs" className="!w-3.5 !h-3.5" />
+                                <TeamLogo abbr={prevTeam.abbr} size="xs" variant={darkMode ? 'dark' : 'light'} className="!w-3.5 !h-3.5" />
                                 <span>{prevTeam.abbr}</span>
                               </button>
                               {fa.isSigned && fa.signedTeam && (() => {
@@ -5859,7 +5939,7 @@ export default function App() {
                                           : `Signed with ${newTeamInfo.name}`
                                       }
                                     >
-                                      <TeamLogo abbr={newTeamInfo.abbr} size="xs" className="!w-3.5 !h-3.5" />
+                                      <TeamLogo abbr={newTeamInfo.abbr} size="xs" variant={darkMode ? 'dark' : 'light'} className="!w-3.5 !h-3.5" />
                                       <span>{newTeamInfo.abbr}</span>
                                       {fa.signedStatus === 'REPORTED' && (
                                         <span className="text-[9px] uppercase tracking-wider opacity-90">
@@ -5875,18 +5955,53 @@ export default function App() {
                         </div>
 
                         <div className="flex flex-col items-end gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={(e) => toggleWatchlist(fa.playerId, fa.fullName, e)}
-                            title={pinned ? 'Remove from Watchlist' : 'Star to Watchlist'}
-                            className={`p-1.5 rounded-lg border transition ${
-                              pinned
-                                ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
-                                : 'border-slate-200 dark:border-slate-800 text-slate-400 hover:text-amber-400'
-                            }`}
-                          >
-                            <Star className={`w-3.5 h-3.5 ${pinned ? 'fill-current' : ''}`} />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            {fa.playerId && (
+                              <button
+                                type="button"
+                                onClick={(e) =>
+                                  togglePinnedPlayer(
+                                    {
+                                      playerId: fa.playerId,
+                                      fullName: fa.fullName,
+                                      position: fa.position,
+                                      teamAbbr: fa.signedTeam || fa.lastTeam,
+                                      active: true,
+                                    },
+                                    e
+                                  )
+                                }
+                                title={
+                                  pinnedPlayerIdSet.has(Number(fa.playerId))
+                                    ? `Unpin ${fa.fullName} from Profile`
+                                    : `Pin ${fa.fullName} to Profile`
+                                }
+                                className={`p-1.5 rounded-lg border transition ${
+                                  pinnedPlayerIdSet.has(Number(fa.playerId))
+                                    ? 'bg-red-500/15 border-red-500/40 text-red-500'
+                                    : 'border-slate-200 dark:border-slate-800 text-slate-400 hover:text-red-500'
+                                }`}
+                              >
+                                <Pin
+                                  className={`w-3.5 h-3.5 ${
+                                    pinnedPlayerIdSet.has(Number(fa.playerId)) ? 'fill-current' : ''
+                                  }`}
+                                />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => toggleWatchlist(fa.playerId, fa.fullName, e)}
+                              title={pinned ? 'Remove from Watchlist' : 'Star to Watchlist'}
+                              className={`p-1.5 rounded-lg border transition ${
+                                pinned
+                                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-400'
+                                  : 'border-slate-200 dark:border-slate-800 text-slate-400 hover:text-amber-400'
+                              }`}
+                            >
+                              <Star className={`w-3.5 h-3.5 ${pinned ? 'fill-current' : ''}`} />
+                            </button>
+                          </div>
                           <span
                             className={`px-2 py-0.5 rounded-md text-[10px] font-stat font-bold uppercase tracking-wide ${getTierBadgeStyle(fa.tier)}`}
                           >
@@ -6160,7 +6275,7 @@ export default function App() {
                                 >
                                   <td className="py-2.5 pl-4 pr-2 font-bold flex items-center gap-2">
                                     <span className="w-6 h-6 rounded-lg bg-slate-900/90 dark:bg-slate-950 border border-slate-700/40 flex items-center justify-center p-0.5 shrink-0">
-                                      <TeamLogo abbr={tInfo.abbr} size="xs" />
+                                      <TeamLogo abbr={tInfo.abbr} size="xs" variant={darkMode ? 'dark' : 'light'} />
                                     </span>
                                     <span className="truncate">{tInfo.short}</span>
                                     {t.clinchIndicator && (
@@ -7354,7 +7469,7 @@ export default function App() {
                                   <td className="py-3 px-2 whitespace-nowrap">
                                     <div className="flex items-center gap-2.5">
                                       <span className="w-7 h-7 rounded-md bg-slate-900/90 dark:bg-slate-950 border border-slate-700/40 flex items-center justify-center p-0.5 shrink-0">
-                                        <TeamLogo abbr={t.abbr} size="xs" />
+                                        <TeamLogo abbr={t.abbr} size="xs" variant={darkMode ? 'dark' : 'light'} />
                                       </span>
                                       <div className="min-w-0">
                                         <div className="font-bold text-xs sm:text-sm leading-tight">
@@ -8024,6 +8139,7 @@ export default function App() {
                               <img
                                 src={featuredRecap.thumbnail}
                                 alt={featuredRecap.headline}
+                                onError={(e) => { e.currentTarget.style.display = 'none'; }}
                                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                               />
                               <div className="absolute inset-0 bg-black/35 group-hover:bg-black/20 flex items-center justify-center transition">
@@ -8174,6 +8290,7 @@ export default function App() {
                                       <img
                                         src={leadClip.thumbnail}
                                         alt={leadClip.headline}
+                                        onError={(e) => { e.currentTarget.style.display = 'none'; }}
                                         className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
                                       />
                                     ) : (
@@ -8242,6 +8359,7 @@ export default function App() {
                                           src={clip.thumbnail}
                                           alt={clip.headline}
                                           loading="lazy"
+                                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
                                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                                         />
                                       ) : (
