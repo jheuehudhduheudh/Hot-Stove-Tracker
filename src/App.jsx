@@ -6164,6 +6164,9 @@ export default function App() {
                             if (e.target.closest('a, button')) return;
                             window.open(art.url, '_blank', 'noopener,noreferrer');
                           }}
+                          style={{
+                            backgroundImage: `linear-gradient(105deg, ${stripColor}${darkMode ? '14' : '0a'} 0%, transparent 42%)`,
+                          }}
                           className="group relative overflow-hidden cursor-pointer flex flex-col justify-between p-4 pl-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-500/50 shadow-sm transition gap-3"
                         >
                           <div
@@ -6510,26 +6513,52 @@ export default function App() {
                   const prevTeam = getTeamInfo(fa.lastTeam);
                   const pinned = watchlistIds.includes(fa.playerId);
                   const statCells = parseStatLineCells(fa.statLine);
+                  const tierVisual =
+                    fa.tier === 'Elite'
+                      ? {
+                          bar: 'from-purple-500 via-fuchsia-500 to-purple-500/30',
+                          border: 'border-purple-500/35 dark:border-purple-400/25',
+                          rgb: '168, 85, 247',
+                          alphaDark: 0.14,
+                          alphaLight: 0.07,
+                        }
+                      : fa.tier === 'Top Tier'
+                      ? {
+                          bar: 'from-amber-500 via-orange-400 to-amber-500/30',
+                          border: 'border-amber-500/30 dark:border-amber-400/20',
+                          rgb: '245, 158, 11',
+                          alphaDark: 0.12,
+                          alphaLight: 0.06,
+                        }
+                      : fa.tier === 'MLB Regular'
+                      ? {
+                          bar: 'from-emerald-500 via-teal-400 to-emerald-500/30',
+                          border: 'border-emerald-500/25 dark:border-emerald-400/18',
+                          rgb: '16, 185, 129',
+                          alphaDark: 0.1,
+                          alphaLight: 0.05,
+                        }
+                      : {
+                          bar: 'from-slate-400 via-slate-500/70 to-slate-500/20',
+                          border: 'border-slate-200 dark:border-slate-800',
+                          rgb: '148, 163, 184',
+                          alphaDark: 0.08,
+                          alphaLight: 0.04,
+                        };
                   return (
                     <div
                       key={fa.playerId || idx}
                       onClick={() => openPlayerModal(fa.playerId, fa.fullName, fa.lastTeam)}
+                      style={{
+                        backgroundImage: `linear-gradient(180deg, rgba(${tierVisual.rgb}, ${
+                          darkMode ? tierVisual.alphaDark : tierVisual.alphaLight
+                        }) 0%, transparent 62%)`,
+                      }}
                       className={`group relative rounded-xl border bg-white dark:bg-slate-900 flex flex-col justify-between hover:border-sky-500/50 cursor-pointer transition shadow-sm overflow-hidden ${
-                        pinned
-                          ? 'border-amber-500/45'
-                          : fa.tier === 'Elite'
-                          ? 'border-purple-500/35 dark:border-purple-400/25'
-                          : fa.tier === 'Top Tier'
-                          ? 'border-amber-500/25 dark:border-amber-400/20'
-                          : 'border-slate-200 dark:border-slate-800'
+                        pinned ? 'border-amber-500/50' : tierVisual.border
                       }`}
                     >
-                      {fa.tier === 'Elite' && (
-                        <div className="h-[2.5px] w-full bg-gradient-to-r from-purple-500 via-fuchsia-500 to-purple-500/30" />
-                      )}
-                      {fa.tier === 'Top Tier' && (
-                        <div className="h-[2.5px] w-full bg-gradient-to-r from-amber-500 via-orange-400 to-amber-500/30" />
-                      )}
+                      <div className={`h-[2.5px] w-full bg-gradient-to-r ${tierVisual.bar}`} />
                       <div className="p-3.5 flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
                           <PlayerAvatar
