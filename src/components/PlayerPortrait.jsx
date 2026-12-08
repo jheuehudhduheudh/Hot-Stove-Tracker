@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { getTeamInfo } from '../data/mlbData';
 import { resolveActiveTeamAbbr, getPlayerInitials } from '../lib/pinnedPlayers';
 
@@ -12,9 +12,9 @@ const SIZE_CLASSES = {
 
 /**
  * Lockout-proof fixed-dimension player portrait.
- * Routes through /api/player?photo=1 which detects MLB's generic home-plate
- * lockout placeholder and automatically resolves real ESPN headshots (with
- * MiLB fallback and clean head-and-shoulders silhouette + initials on 404).
+ * Routes through /api/player?photo=3 which detects MLB's generic home-plate
+ * lockout placeholder and resolves real ESPN headshots in parallel (with
+ * 1 automatic retry for burst timeouts, MiLB fallback, and silhouette + initials).
  */
 export default function PlayerPortrait({
   playerId,
@@ -27,10 +27,14 @@ export default function PlayerPortrait({
   const numericId = Number(playerId);
   const validId = Number.isInteger(numericId) && numericId > 0 ? numericId : null;
   const cleanName = String(playerName || '').trim();
-  const [imgFailed, setImgFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0); // 0 = initial, 1 = single retry, 2 = fallback silhouette
+  const retryTimerRef = useRef(null);
 
   useEffect(() => {
-    setImgFailed(false);
+    setAttempt(0);
+    return () => {
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    };
   }, [validId, cleanName]);
 
   const activeAbbr = resolveActiveTeamAbbr(teamAbbr);
@@ -41,10 +45,19 @@ export default function PlayerPortrait({
   const widthParam = size === 'lg' || size === 'xl' ? 320 : 213;
 
   const photoSrc = validId
-    ? `/api/player?photo=2&id=${validId}&w=${widthParam}${
+    ? `/api/player?photo=3&id=${validId}&w=${widthParam}${
         cleanName ? `&name=${encodeURIComponent(cleanName)}` : ''
-      }`
+      }${attempt === 1 ? '&retry=1' : ''}`
     : null;
+
+  const handleImgError = () => {
+    if (attempt === 0) {
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = setTimeout(() => setAttempt(1), 1100);
+    } else {
+      setAttempt(2);
+    }
+  };
 
   return (
     <div
@@ -53,15 +66,15 @@ export default function PlayerPortrait({
       } ${className}`}
       style={team ? { border: `2.5px solid ${team.color}` } : undefined}
     >
-      {photoSrc && !imgFailed ? (
+      {photoSrc && attempt < 2 ? (
         <img
           src={photoSrc}
           alt={cleanName || 'MLB Player'}
           loading="lazy"
           onLoad={(e) => {
-            if (e.currentTarget.naturalWidth === 0) setImgFailed(true);
+            if (e.currentTarget.naturalWidth === 0) handleImgError();
           }}
-          onError={() => setImgFailed(true)}
+          onError={handleImgError}
           className="w-full h-full object-cover object-top block"
         />
       ) : (
