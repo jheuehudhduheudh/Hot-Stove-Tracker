@@ -15,6 +15,10 @@
 
   --hst-accent: #dc2626;
   --hst-accent-soft: #ef4444;
+  --hst-accent-light-text: #b91c1c;
+  --hst-accent-dark-text: #f87171;
+  --hst-accent-rgb: 220, 38, 38;
+  --hst-team-glow-opacity: 0;
 }
 
 @layer base {
@@ -125,29 +129,45 @@
 .bg-sky-500 {
   background-color: var(--hst-accent) !important;
 }
-.text-sky-600 {
-  color: #b91c1c !important;
+.text-sky-600,
+.text-sky-700 {
+  color: var(--hst-accent-light-text) !important;
 }
 .text-sky-500 {
-  color: #dc2626 !important;
+  color: var(--hst-accent-light-text) !important;
 }
 .dark .dark\:text-sky-400,
 .dark .text-sky-500 {
-  color: #f87171 !important;
+  color: var(--hst-accent-dark-text) !important;
 }
 .border-sky-500,
+.border-sky-500\/50,
+.border-sky-500\/40,
+.border-sky-500\/30,
+.border-sky-500\/20,
+.border-sky-500\/15,
 .hover\:border-sky-500:hover,
 .hover\:border-sky-500\/60:hover,
 .hover\:border-sky-500\/50:hover,
 .hover\:border-sky-500\/40:hover {
-  border-color: rgba(239, 68, 68, 0.55) !important;
+  border-color: rgba(var(--hst-accent-rgb), 0.55) !important;
+}
+.bg-sky-500\/20 {
+  background-color: rgba(var(--hst-accent-rgb), 0.2) !important;
 }
 .bg-sky-500\/15,
+.bg-sky-500\/12,
 .bg-sky-500\/10 {
-  background-color: rgba(220, 38, 38, 0.12) !important;
+  background-color: rgba(var(--hst-accent-rgb), 0.13) !important;
+}
+.bg-sky-500\/5 {
+  background-color: rgba(var(--hst-accent-rgb), 0.06) !important;
+}
+.hover\:bg-sky-500\/10:hover {
+  background-color: rgba(var(--hst-accent-rgb), 0.12) !important;
 }
 .focus\:ring-sky-500:focus {
-  --tw-ring-color: rgba(239, 68, 68, 0.45) !important;
+  --tw-ring-color: rgba(var(--hst-accent-rgb), 0.45) !important;
 }
 
 
@@ -160,17 +180,32 @@
   color: #09090b !important;
 }
 .hover\:text-sky-500:hover,
+.hover\:text-sky-400:hover,
 .group:hover .group-hover\:text-sky-500 {
-  color: #dc2626 !important;
+  color: var(--hst-accent-light-text) !important;
 }
 .dark .hover\:text-sky-500:hover,
+.dark .hover\:text-sky-400:hover,
 .dark .group:hover .group-hover\:text-sky-500,
 .dark .dark\:text-sky-300 {
-  color: #f87171 !important;
+  color: var(--hst-accent-dark-text) !important;
 }
 .ring-sky-500,
+.ring-sky-500\/30,
 .ring-sky-500\/20 {
-  --tw-ring-color: rgba(239, 68, 68, 0.35) !important;
+  --tw-ring-color: rgba(var(--hst-accent-rgb), 0.38) !important;
+}
+.border-b-sky-500\/60 {
+  border-bottom-color: rgba(var(--hst-accent-rgb), 0.65) !important;
+}
+
+/* Subtle Fan-Theme Ambient Top Glow */
+.hst-theme-backdrop {
+  background-image: radial-gradient(
+    ellipse 85% 420px at 50% -110px,
+    rgba(var(--hst-accent-rgb), var(--hst-team-glow-opacity)),
+    transparent 72%
+  );
 }
 .border-sky-600 {
   border-color: #18181b !important;
@@ -306,7 +341,7 @@
 }
 
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(239, 68, 68, 0.55);
+  background: rgba(var(--hst-accent-rgb), 0.6);
 }
 
 /* Loading Skeleton Shimmer & Animated Loader Dots */
