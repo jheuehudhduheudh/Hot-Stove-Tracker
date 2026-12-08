@@ -319,29 +319,47 @@ function formatSourceLabel(sourceName, status) {
   return s;
 }
 
-// Computes contrast-safe light & dark mode CSS theme variables for any MLB team hex color
-function computeTeamThemeVars(hexColor) {
-  const clean = String(hexColor || '').replace('#', '').trim();
-  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
+// Authentic secondary club accent colors for 30-team Fan Themes
+const TEAM_THEME_SECONDARY = {
+  LAA: '#003263', ARI: '#30CED8', BAL: '#000000', BOS: '#0C2340', CHC: '#CC3433',
+  CIN: '#111111', CLE: '#0C2340', COL: '#C4CED4', DET: '#0C2340', HOU: '#002D62',
+  KC:  '#BD9B60', LAD: '#EF3E42', WSH: '#14225A', NYM: '#002D72', ATH: '#EFB21E',
+  PIT: '#27251F', SD:  '#2F241D', SEA: '#00A3A3', SF:  '#27251F', STL: '#0C2340',
+  TB:  '#8FBCE6', TEX: '#C0111F', TOR: '#E8291C', MIN: '#D31145', PHI: '#6BACE4',
+  ATL: '#13274F', CWS: '#94A3B8', MIA: '#EF3340', NYY: '#94A3B8', MIL: '#FFC52F',
+};
 
-  const rn = r / 255;
-  const gn = g / 255;
-  const bn = b / 255;
-  const max = Math.max(rn, gn, bn);
-  const min = Math.min(rn, gn, bn);
-  const l = (max + min) / 2;
-  let h = 0;
-  let s = 0;
-  if (max !== min) {
-    const d = max - min;
-    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-    if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6;
-    else if (max === gn) h = ((bn - rn) / d + 2) / 6;
-    else h = ((rn - gn) / d + 4) / 6;
-  }
+// Computes rich, contrast-safe stadium surfaces, borders, button colors & accents for any MLB club
+function computeTeamThemeVars(hexColor, secondaryHex = null) {
+  const parseHex = (hex) => {
+    const clean = String(hex || '').replace('#', '').trim();
+    if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  };
+
+  const rgb = parseHex(hexColor);
+  if (!rgb) return null;
+  const [r, g, b] = rgb;
+
+  const rgbToHsl = (rr, gg, bb) => {
+    const rn = rr / 255, gn = gg / 255, bn = bb / 255;
+    const max = Math.max(rn, gn, bn);
+    const min = Math.min(rn, gn, bn);
+    const l = (max + min) / 2;
+    let h = 0, s = 0;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6;
+      else if (max === gn) h = ((bn - rn) / d + 2) / 6;
+      else h = ((rn - gn) / d + 4) / 6;
+    }
+    return [h, s, l];
+  };
 
   const hslToHex = (hue, sat, light) => {
     const c = (1 - Math.abs(2 * light - 1)) * sat;
@@ -355,29 +373,62 @@ function computeTeamThemeVars(hexColor) {
     else if (seg < 4) [r1, g1, b1] = [0, x, c];
     else if (seg < 5) [r1, g1, b1] = [x, 0, c];
     else [r1, g1, b1] = [c, 0, x];
-    const toHex = (v) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+    const toHex = (v) => Math.max(0, Math.min(255, Math.round((v + m) * 255))).toString(16).padStart(2, '0');
     return `#${toHex(r1)}${toHex(g1)}${toHex(b1)}`;
   };
 
-  // Boost dark navy/green/slate teams so dark-mode accents & links are always vibrant & readable
-  const accentSat = Math.min(0.92, Math.max(s, s < 0.2 ? s : 0.62));
-  const mainL = Math.max(0.44, Math.min(0.56, l));
-  const darkTextL = Math.max(0.64, Math.min(0.75, l + 0.24));
+  const [h, s, l] = rgbToHsl(r, g, b);
+  const accentSat = Math.min(0.92, Math.max(s, s < 0.18 ? s : 0.68));
+  const mainL = Math.max(0.46, Math.min(0.56, l));
+  const darkTextL = Math.max(0.65, Math.min(0.76, l + 0.25));
   const lightTextL = Math.max(0.28, Math.min(0.42, l));
 
   const accentHex = hslToHex(h, accentSat, mainL);
+  const accentHoverHex = hslToHex(h, accentSat, Math.min(0.64, mainL + 0.07));
   const darkTextHex = hslToHex(h, Math.min(0.95, accentSat + 0.06), darkTextL);
   const lightTextHex = hslToHex(h, Math.min(0.9, accentSat), lightTextL);
 
-  const ar = parseInt(accentHex.slice(1, 3), 16);
-  const ag = parseInt(accentHex.slice(3, 5), 16);
-  const ab = parseInt(accentHex.slice(5, 7), 16);
+  const [ar, ag, ab] = parseHex(accentHex);
+
+  // Secondary color (brightened slightly if very dark so dual-color bar & glow look crisp)
+  const secRgbRaw = parseHex(secondaryHex) || [ar, ag, ab];
+  const [sh, ss, sl] = rgbToHsl(secRgbRaw[0], secRgbRaw[1], secRgbRaw[2]);
+  const secHex = hslToHex(sh, Math.min(0.9, Math.max(ss, ss < 0.15 ? ss : 0.55)), Math.max(0.44, Math.min(0.62, sl)));
+  const [sr, sg, sb] = parseHex(secHex);
+
+  // Atmospheric dark & light stadium surface tints in the club's hue!
+  const surfSat = s < 0.18 ? s * 0.6 : Math.min(0.52, Math.max(0.28, s * 0.55));
+  const bgDark = hslToHex(h, surfSat, 0.055);
+  const surfaceDark = hslToHex(h, surfSat, 0.095);
+  const elevatedDark = hslToHex(h, surfSat, 0.145);
+  const [hdrR, hdrG, hdrB] = parseHex(hslToHex(h, surfSat, 0.09));
+  const [wireR, wireG, wireB] = parseHex(hslToHex(h, surfSat, 0.055));
+  const [elevR, elevG, elevB] = parseHex(elevatedDark);
+
+  const bgLight = hslToHex(h, Math.min(0.28, surfSat * 0.48), 0.955);
+
+  // Pick crisp white or dark text on club-colored primary buttons (WCAG luminance)
+  const btnLum = (0.299 * ar + 0.587 * ag + 0.114 * ab) / 255;
+  const btnText = btnLum > 0.62 ? '#09090b' : '#ffffff';
 
   return {
     accent: accentHex,
+    accentHover: accentHoverHex,
+    secondary: secHex,
     darkText: darkTextHex,
     lightText: lightTextHex,
     rgb: `${ar}, ${ag}, ${ab}`,
+    rgb2: `${sr}, ${sg}, ${sb}`,
+    bgDark,
+    surfaceDark,
+    elevatedDark,
+    borderDark: `rgba(${ar}, ${ag}, ${ab}, 0.24)`,
+    borderStrongDark: `rgba(${ar}, ${ag}, ${ab}, 0.38)`,
+    headerDark: `rgba(${hdrR}, ${hdrG}, ${hdrB}, 0.92)`,
+    wireDark: `rgba(${wireR}, ${wireG}, ${wireB}, 0.9)`,
+    elevatedAlphaDark: `rgba(${elevR}, ${elevG}, ${elevB}, 0.92)`,
+    bgLight,
+    btnText,
   };
 }
 
@@ -1132,34 +1183,77 @@ export default function App() {
     return 'DEFAULT';
   });
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [themeSearch, setThemeSearch] = useState('');
+  const [themeLeagueFilter, setThemeLeagueFilter] = useState('ALL'); // 'ALL' | 'AL' | 'NL'
   const themeMenuRef = useRef(null);
 
   useEffect(() => {
     const root = document.documentElement;
+    const themeMeta = document.getElementById('hst-theme-color') || document.querySelector('meta[name="theme-color"]');
     try {
       if (teamTheme === 'DEFAULT') localStorage.removeItem('hst_team_theme');
       else localStorage.setItem('hst_team_theme', teamTheme);
     } catch {}
 
+    const allThemeProps = [
+      '--hst-bg-light',
+      '--hst-bg-dark',
+      '--hst-surface-dark',
+      '--hst-elevated-dark',
+      '--hst-border-dark',
+      '--hst-border-strong-dark',
+      '--hst-header-dark',
+      '--hst-wire-dark',
+      '--hst-elevated-alpha-dark',
+      '--hst-accent',
+      '--hst-accent-soft',
+      '--hst-accent-secondary',
+      '--hst-accent-light-text',
+      '--hst-accent-dark-text',
+      '--hst-accent-rgb',
+      '--hst-accent-2-rgb',
+      '--hst-btn-bg',
+      '--hst-btn-bg-hover',
+      '--hst-btn-text',
+      '--hst-btn-dark-bg',
+      '--hst-btn-dark-bg-hover',
+      '--hst-btn-dark-text',
+    ];
+
     if (teamTheme === 'DEFAULT') {
-      root.style.removeProperty('--hst-accent');
-      root.style.removeProperty('--hst-accent-soft');
-      root.style.removeProperty('--hst-accent-light-text');
-      root.style.removeProperty('--hst-accent-dark-text');
-      root.style.removeProperty('--hst-accent-rgb');
+      allThemeProps.forEach((p) => root.style.removeProperty(p));
       root.style.setProperty('--hst-team-glow-opacity', '0');
+      if (themeMeta) themeMeta.setAttribute('content', darkMode ? '#0a0a0b' : '#f4f4f2');
       return;
     }
 
     const club = MLB_TEAMS.find((t) => t.abbr === teamTheme);
-    const vars = club ? computeTeamThemeVars(club.color) : null;
+    const vars = club ? computeTeamThemeVars(club.color, TEAM_THEME_SECONDARY[club.abbr]) : null;
     if (vars) {
+      root.style.setProperty('--hst-bg-light', vars.bgLight);
+      root.style.setProperty('--hst-bg-dark', vars.bgDark);
+      root.style.setProperty('--hst-surface-dark', vars.surfaceDark);
+      root.style.setProperty('--hst-elevated-dark', vars.elevatedDark);
+      root.style.setProperty('--hst-border-dark', vars.borderDark);
+      root.style.setProperty('--hst-border-strong-dark', vars.borderStrongDark);
+      root.style.setProperty('--hst-header-dark', vars.headerDark);
+      root.style.setProperty('--hst-wire-dark', vars.wireDark);
+      root.style.setProperty('--hst-elevated-alpha-dark', vars.elevatedAlphaDark);
       root.style.setProperty('--hst-accent', vars.accent);
       root.style.setProperty('--hst-accent-soft', vars.darkText);
+      root.style.setProperty('--hst-accent-secondary', vars.secondary);
       root.style.setProperty('--hst-accent-light-text', vars.lightText);
       root.style.setProperty('--hst-accent-dark-text', vars.darkText);
       root.style.setProperty('--hst-accent-rgb', vars.rgb);
-      root.style.setProperty('--hst-team-glow-opacity', darkMode ? '0.16' : '0.09');
+      root.style.setProperty('--hst-accent-2-rgb', vars.rgb2);
+      root.style.setProperty('--hst-btn-bg', vars.accent);
+      root.style.setProperty('--hst-btn-bg-hover', vars.accentHover);
+      root.style.setProperty('--hst-btn-text', vars.btnText);
+      root.style.setProperty('--hst-btn-dark-bg', vars.accent);
+      root.style.setProperty('--hst-btn-dark-bg-hover', vars.accentHover);
+      root.style.setProperty('--hst-btn-dark-text', vars.btnText);
+      root.style.setProperty('--hst-team-glow-opacity', darkMode ? '0.28' : '0.16');
+      if (themeMeta) themeMeta.setAttribute('content', darkMode ? vars.bgDark : vars.bgLight);
     }
   }, [teamTheme, darkMode]);
 
@@ -2882,8 +2976,29 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen pb-20 md:pb-12 bg-[#f4f4f2] text-slate-900 dark:bg-slate-950 dark:text-slate-100 hst-theme-backdrop transition-colors">
-      <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur">
+    <div className="relative min-h-screen pb-20 md:pb-12 bg-[#f4f4f2] text-slate-900 dark:bg-slate-950 dark:text-slate-100 hst-theme-backdrop transition-colors">
+      {teamTheme !== 'DEFAULT' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed bottom-4 right-4 z-0 opacity-[0.045] dark:opacity-[0.04] select-none hidden md:block"
+        >
+          <TeamLogo abbr={teamTheme} size="xl" className="!w-64 !h-64" />
+        </div>
+      )}
+      <header
+        className={`sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur ${
+          teamTheme !== 'DEFAULT' ? 'hst-themed-header' : ''
+        }`}
+      >
+        {teamTheme !== 'DEFAULT' && (
+          <div
+            aria-hidden="true"
+            className="h-[3px] w-full"
+            style={{
+              background: `linear-gradient(90deg, var(--hst-accent) 0%, var(--hst-accent-secondary) 100%)`,
+            }}
+          />
+        )}
         <div className="max-w-[1440px] mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
           <button
             type="button"
@@ -2976,129 +3091,250 @@ export default function App() {
             <div ref={themeMenuRef} className="relative">
               <button
                 type="button"
-                onClick={() => setThemeMenuOpen((o) => !o)}
+                onClick={() => {
+                  setThemeMenuOpen((o) => !o);
+                  setThemeSearch('');
+                }}
                 aria-label="Choose MLB Team Fan Theme"
                 title={
                   teamTheme === 'DEFAULT'
                     ? 'Choose a Team Fan Theme'
                     : `Fan Theme: ${getTeamInfo(teamTheme).name} (click to change)`
                 }
-                className={`inline-flex items-center gap-1 p-1.5 rounded-lg border transition ${
+                className={`inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-xs font-bold transition ${
                   themeMenuOpen || teamTheme !== 'DEFAULT'
-                    ? 'border-sky-500 bg-sky-500/15'
+                    ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-400'
                     : 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:border-sky-500'
                 }`}
               >
                 {teamTheme !== 'DEFAULT' ? (
-                  <TeamLogo
-                    abbr={teamTheme}
-                    size="xs"
-                    variant={darkMode ? 'dark' : 'light'}
-                    className="!w-4 !h-4"
-                  />
+                  <>
+                    <TeamLogo
+                      abbr={teamTheme}
+                      size="xs"
+                      variant={darkMode ? 'dark' : 'light'}
+                      className="!w-4 !h-4"
+                    />
+                    <span className="hidden 2xl:inline font-stat text-[11px]">{teamTheme}</span>
+                  </>
                 ) : (
                   <Palette className="w-4 h-4 text-sky-500" />
                 )}
               </button>
 
-              {themeMenuOpen && (
-                <div className="absolute right-0 mt-2 w-[min(360px,calc(100vw-1.5rem))] p-3.5 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 shadow-2xl z-50 animate-pop-in space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-extrabold flex items-center gap-1.5">
-                        <Palette className="w-3.5 h-3.5 text-sky-500" />
-                        <span>Fan Team Theme</span>
+              {themeMenuOpen && (() => {
+                const activeClub = teamTheme !== 'DEFAULT' ? getTeamInfo(teamTheme) : null;
+                const activeSec = activeClub ? (TEAM_THEME_SECONDARY[activeClub.abbr] || activeClub.color) : '#f97316';
+                const q = themeSearch.trim().toLowerCase();
+                const divisionGroups = DIVISIONS
+                  .filter((div) => themeLeagueFilter === 'ALL' || div.startsWith(themeLeagueFilter))
+                  .map((div) => ({
+                    division: div,
+                    teams: MLB_TEAMS
+                      .filter((t) => t.division === div)
+                      .filter((t) => {
+                        if (!q) return true;
+                        return `${t.name} ${t.short} ${t.abbr} ${t.division}`.toLowerCase().includes(q);
+                      })
+                      .sort((a, b) => a.short.localeCompare(b.short)),
+                  }))
+                  .filter((g) => g.teams.length > 0);
+
+                return (
+                <div className="absolute right-0 mt-2 w-[min(390px,calc(100vw-1.5rem))] rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 shadow-2xl z-50 animate-pop-in overflow-hidden">
+                  {/* Active Theme Preview Banner */}
+                  <div
+                    className="relative px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 overflow-hidden"
+                    style={
+                      activeClub
+                        ? { background: `linear-gradient(125deg, ${activeClub.color}38 0%, ${activeSec}22 100%)` }
+                        : { background: 'linear-gradient(125deg, rgba(220,38,38,0.18) 0%, rgba(249,115,22,0.08) 100%)' }
+                    }
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {activeClub ? (
+                          <span className="w-8 h-8 rounded-lg bg-slate-900 border border-white/15 flex items-center justify-center p-1 shrink-0 shadow-sm">
+                            <TeamLogo abbr={activeClub.abbr} size="xs" className="!w-6 !h-6" />
+                          </span>
+                        ) : (
+                          <span className="w-8 h-8 rounded-lg bg-red-600/20 border border-red-500/30 flex items-center justify-center shrink-0">
+                            <Palette className="w-4 h-4 text-red-500" />
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            Active Theme
+                          </div>
+                          <div className="text-sm font-black truncate">
+                            {activeClub ? activeClub.name : 'Hot Stove Red (Default)'}
+                          </div>
+                        </div>
                       </div>
-                      <p className="text-[10px] text-slate-400 mt-0.5">
-                        Skin accents &amp; highlights with your favorite club
-                      </p>
+                      {activeClub && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTeamTheme('DEFAULT');
+                            setThemeSearch('');
+                          }}
+                          className="px-2.5 py-1 rounded-md text-[11px] font-bold border border-slate-300/80 dark:border-white/15 bg-white/80 dark:bg-black/30 hover:border-rose-500 hover:text-rose-500 transition shrink-0"
+                        >
+                          Reset
+                        </button>
+                      )}
                     </div>
-                    {teamTheme !== 'DEFAULT' && (
+                  </div>
+
+                  {/* Search + League Tabs */}
+                  <div className="p-3 border-b border-slate-100 dark:border-slate-800 space-y-2">
+                    <div className="flex items-center gap-1.5">
+                      <div className="relative flex-1">
+                        <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="text"
+                          value={themeSearch}
+                          onChange={(e) => setThemeSearch(e.target.value)}
+                          placeholder="Find your team (e.g. Blue Jays, Dodgers)..."
+                          className="w-full pl-8 pr-7 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                        />
+                        {themeSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setThemeSearch('')}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center bg-slate-100 dark:bg-slate-950 p-0.5 rounded-lg border border-slate-200 dark:border-slate-800 shrink-0">
+                        {['ALL', 'AL', 'NL'].map((lg) => (
+                          <button
+                            key={lg}
+                            type="button"
+                            onClick={() => setThemeLeagueFilter(lg)}
+                            className={`px-2 py-1 rounded-md text-[10px] font-extrabold transition ${
+                              themeLeagueFilter === lg
+                                ? 'bg-white dark:bg-slate-800 text-sky-600 dark:text-sky-400 shadow-sm'
+                                : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                            }`}
+                          >
+                            {lg === 'ALL' ? 'All' : lg}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Quick Presets: Default + Starred My Team */}
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
                           setTeamTheme('DEFAULT');
                           setThemeMenuOpen(false);
                         }}
-                        className="text-[11px] font-bold text-slate-400 hover:text-rose-500 transition"
-                      >
-                        Reset
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTeamTheme('DEFAULT');
-                        setThemeMenuOpen(false);
-                      }}
-                      className={`flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
-                        teamTheme === 'DEFAULT'
-                          ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-400'
-                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-slate-400'
-                      }`}
-                    >
-                      <span className="w-2.5 h-2.5 rounded-full bg-red-600 shrink-0" />
-                      <span>Hot Stove Red</span>
-                    </button>
-
-                    {savedMyTeams.length > 0 && savedMyTeams[0] && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTeamTheme(savedMyTeams[0]);
-                          setThemeMenuOpen(false);
-                        }}
-                        className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
-                          teamTheme === savedMyTeams[0]
+                        className={`flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
+                          teamTheme === 'DEFAULT'
                             ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-400'
-                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-amber-500/50'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-slate-400'
                         }`}
-                        title={`Match your starred club (${getTeamInfo(savedMyTeams[0]).name})`}
                       >
-                        <Star className="w-3 h-3 text-amber-400 fill-current" />
-                        <span>{savedMyTeams[0]}</span>
+                        <span className="w-2.5 h-2.5 rounded-full bg-red-600 shrink-0" />
+                        <span>Default Red</span>
+                        {teamTheme === 'DEFAULT' && <Check className="w-3 h-3" />}
                       </button>
-                    )}
-                  </div>
 
-                  <div className="grid grid-cols-6 gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-                    {MLB_TEAMS.map((club) => {
-                      const active = teamTheme === club.abbr;
-                      return (
+                      {savedMyTeams.length > 0 && savedMyTeams[0] && (
                         <button
-                          key={club.abbr}
                           type="button"
                           onClick={() => {
-                            setTeamTheme(club.abbr);
+                            setTeamTheme(savedMyTeams[0]);
                             setThemeMenuOpen(false);
                           }}
-                          title={club.name}
-                          style={
-                            active
-                              ? { borderColor: club.color, backgroundColor: `${club.color}28` }
-                              : undefined
-                          }
-                          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg border transition ${
-                            active
-                              ? 'ring-1 ring-white/40 scale-[1.03]'
-                              : 'border-transparent bg-slate-100/80 dark:bg-slate-950/80 hover:border-slate-300 dark:hover:border-slate-700'
+                          className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
+                            teamTheme === savedMyTeams[0]
+                              ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-400'
+                              : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-amber-500/50'
                           }`}
+                          title={`Match your starred club (${getTeamInfo(savedMyTeams[0]).name})`}
                         >
-                          <span className="w-5 h-5 rounded bg-slate-900 border border-white/10 flex items-center justify-center p-0.5">
-                            <TeamLogo abbr={club.abbr} size="xs" className="!w-4 !h-4" />
-                          </span>
-                          <span className="font-stat text-[9px] font-extrabold text-slate-600 dark:text-slate-300">
-                            {club.abbr}
-                          </span>
+                          <Star className="w-3 h-3 text-amber-400 fill-current" />
+                          <span>My Team ({savedMyTeams[0]})</span>
                         </button>
-                      );
-                    })}
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Clean Division-Grouped 2-Column Club Picker */}
+                  <div className="max-h-[320px] overflow-y-auto p-3 space-y-3">
+                    {divisionGroups.length === 0 ? (
+                      <div className="py-6 text-center text-xs text-slate-400">
+                        No teams match &ldquo;{themeSearch}&rdquo;.
+                      </div>
+                    ) : (
+                      divisionGroups.map((grp) => (
+                        <div key={grp.division} className="space-y-1.5">
+                          <div className="px-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                            {grp.division}
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {grp.teams.map((club) => {
+                              const active = teamTheme === club.abbr;
+                              const sec = TEAM_THEME_SECONDARY[club.abbr] || club.color;
+                              return (
+                                <button
+                                  key={club.abbr}
+                                  type="button"
+                                  onClick={() => {
+                                    setTeamTheme(club.abbr);
+                                    setThemeMenuOpen(false);
+                                  }}
+                                  style={
+                                    active
+                                      ? {
+                                          borderColor: club.color,
+                                          backgroundImage: `linear-gradient(110deg, ${club.color}30 0%, ${sec}18 100%)`,
+                                        }
+                                      : undefined
+                                  }
+                                  className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border text-left transition ${
+                                    active
+                                      ? 'shadow-sm'
+                                      : 'border-slate-200/70 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 hover:border-slate-400 dark:hover:border-slate-600'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="w-6 h-6 rounded-md bg-slate-900 border border-white/10 flex items-center justify-center p-0.5 shrink-0">
+                                      <TeamLogo abbr={club.abbr} size="xs" className="!w-4 !h-4" />
+                                    </span>
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-bold truncate leading-tight">
+                                        {club.short}
+                                      </div>
+                                      <div className="font-stat text-[9px] text-slate-400 font-semibold">
+                                        {club.abbr}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <span
+                                      className="w-2.5 h-2.5 rounded-full border border-white/25"
+                                      style={{ background: `linear-gradient(135deg, ${club.color} 50%, ${sec} 50%)` }}
+                                    />
+                                    {active && <Check className="w-3 h-3 text-sky-500" />}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
-              )}
+                );
+              })()}
             </div>
 
             <button
