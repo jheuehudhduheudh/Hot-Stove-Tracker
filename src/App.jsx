@@ -1138,6 +1138,7 @@ export default function App() {
   const [faStatMode, setFaStatMode] = useState('season');
   const [faSignedFilter, setFaSignedFilter] = useState('UNSIGNED');
   const [loadingFreeAgents, setLoadingFreeAgents] = useState(true);
+  const [faError, setFaError] = useState('');
   const [faSearch, setFaSearch] = useState('');
   const [faSort, setFaSort] = useState('score'); // 'score' | 'age' | 'name'
 
@@ -1630,24 +1631,41 @@ export default function App() {
     setLoading(false);
   };
 
-  const fetchFreeAgents = async (classParam = selectedFaClass, modeParam = faStatMode) => {
+  const fetchFreeAgents = async (classParam = selectedFaClass, modeParam = faStatMode, force = false) => {
     const reqId = ++faReqIdRef.current;
     setLoadingFreeAgents(true);
+    setFaError('');
+
+    const runOnce = async (bypassCache) => {
+      const url = `/api/free-agents?v=2&classYear=${encodeURIComponent(classParam)}&statMode=${encodeURIComponent(modeParam)}${
+        bypassCache ? `&force=1&t=${Date.now()}` : ''
+      }`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const list = Array.isArray(data?.freeAgents) ? data.freeAgents : [];
+      if (list.length === 0) throw new Error('Empty free-agent response');
+      return list;
+    };
+
     try {
-      const res = await fetch(
-        `/api/free-agents?classYear=${encodeURIComponent(classParam)}&statMode=${encodeURIComponent(modeParam)}`
-      );
-      if (res.ok && faReqIdRef.current === reqId) {
-        const data = await res.json();
-        if (Array.isArray(data?.freeAgents)) {
-          setFreeAgents(data.freeAgents);
-          if (String(classParam) === String(LATEST_OFFSEASON_START) && modeParam === 'season') {
-            setSidebarFreeAgents(data.freeAgents.filter((f) => !f.isSigned));
-          }
+      let list = null;
+      try {
+        list = await runOnce(force);
+      } catch {
+        // Automatic single retry with cache bypass on transient MLB API hiccup
+        list = await runOnce(true);
+      }
+      if (faReqIdRef.current === reqId && Array.isArray(list)) {
+        setFreeAgents(list);
+        if (String(classParam) === String(LATEST_OFFSEASON_START) && modeParam === 'season') {
+          setSidebarFreeAgents(list.filter((f) => !f.isSigned));
         }
       }
-    } catch {
-      // Leave empty
+    } catch (err) {
+      if (faReqIdRef.current === reqId) {
+        setFaError(err?.message || 'Unable to load MLB free agents right now');
+      }
     } finally {
       if (faReqIdRef.current === reqId) setLoadingFreeAgents(false);
     }
@@ -2494,8 +2512,9 @@ export default function App() {
   }, [sidebarFreeAgents, reportedSignedByPlayer]);
 
   const filteredFreeAgents = useMemo(() => {
+    const isCurrentFaClass = String(selectedFaClass) === String(LATEST_OFFSEASON_START);
     const enrichedList = freeAgents.map((fa) => {
-      if (fa.isSigned) return fa;
+      if (fa.isSigned || !isCurrentFaClass) return fa;
       const match =
         (fa.playerId && reportedSignedByPlayer.byId.get(Number(fa.playerId))) ||
         (fa.fullName && reportedSignedByPlayer.byName.get(normalizePlayerNameKey(fa.fullName)));
@@ -2542,7 +2561,7 @@ export default function App() {
       }
       return (b.score || 0) - (a.score || 0);
     });
-  }, [freeAgents, reportedSignedByPlayer, faPositionFilter, faSearch, watchlistOnly, watchlistIds, faSignedFilter, faSort]);
+  }, [freeAgents, selectedFaClass, reportedSignedByPlayer, faPositionFilter, faSearch, watchlistOnly, watchlistIds, faSignedFilter, faSort]);
 
   const persistMyTeams = (nextTeams, { activateFilter = true, showNotice = false } = {}) => {
     const clean = Array.from(
@@ -5843,6 +5862,17 @@ export default function App() {
                       { id: 'career', label: 'Career' },
                     ]}
                   />
+
+                  <button
+                    type="button"
+                    onClick={() => fetchFreeAgents(selectedFaClass, faStatMode, true)}
+                    disabled={loadingFreeAgents}
+                    title="Refresh free agent board"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 hover:border-sky-500 disabled:opacity-60 transition"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-sky-500 ${loadingFreeAgents ? 'animate-spin' : ''}`} />
+                    <span className="hidden sm:inline">Refresh</span>
+                  </button>
                 </div>
               </div>
 
@@ -5943,6 +5973,21 @@ export default function App() {
                 count={9}
                 label={`Scouting ${selectedFaClass} MLB free agents`}
               />
+            ) : freeAgents.length === 0 ? (
+              <div className="text-center py-14 px-4 rounded-lg border border-dashed border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+                <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">
+                  Couldn&apos;t load the {selectedFaClass} MLB Free Agent board right now
+                  {faError ? ` (${faError})` : ''}.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => fetchFreeAgents(selectedFaClass, faStatMode, true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Retry Loading Free Agents</span>
+                </button>
+              </div>
             ) : filteredFreeAgents.length === 0 ? (
               <div className="text-center py-16 rounded-lg border border-dashed border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2">
                 <p className="text-sm font-semibold text-slate-500">
