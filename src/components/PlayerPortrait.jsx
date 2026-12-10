@@ -11,10 +11,9 @@ const SIZE_CLASSES = {
 };
 
 /**
- * Lockout-proof fixed-dimension player portrait.
- * Routes through /api/player?photo=3 which detects MLB's generic home-plate
- * lockout placeholder and resolves real ESPN headshots in parallel (with
- * 1 automatic retry for burst timeouts, MiLB fallback, and silhouette + initials).
+ * Lockout-proof, aspect-aware fixed-dimension player portrait.
+ * Automatically frames wide ESPN transparent PNG cutouts vs tall MLB portraits
+ * so faces are centered, caps never clip, and backgrounds stay clean and uniform.
  */
 export default function PlayerPortrait({
   playerId,
@@ -28,10 +27,12 @@ export default function PlayerPortrait({
   const validId = Number.isInteger(numericId) && numericId > 0 ? numericId : null;
   const cleanName = String(playerName || '').trim();
   const [attempt, setAttempt] = useState(0); // 0 = initial, 1 = single retry, 2 = fallback silhouette
+  const [imgState, setImgState] = useState({ loaded: false, mode: 'portrait' });
   const retryTimerRef = useRef(null);
 
   useEffect(() => {
     setAttempt(0);
+    setImgState({ loaded: false, mode: 'portrait' });
     return () => {
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
     };
@@ -51,6 +52,7 @@ export default function PlayerPortrait({
     : null;
 
   const handleImgError = () => {
+    setImgState({ loaded: false, mode: 'portrait' });
     if (attempt === 0) {
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
       retryTimerRef.current = setTimeout(() => setAttempt(1), 1100);
@@ -59,27 +61,31 @@ export default function PlayerPortrait({
     }
   };
 
+  // Landscape cutouts (ESPN 600x436 transparent PNGs) vs vertical studio headshots (MLB 213x320)
+  const imgFrameClass =
+    imgState.mode === 'landscape'
+      ? 'w-full h-full object-cover object-[50%_20%] scale-[1.12] block'
+      : 'w-full h-full object-cover object-[50%_15%] block';
+
+  const studioBgStyle = team
+    ? {
+        border: `2.5px solid ${team.color}`,
+        background: `radial-gradient(circle at 50% 28%, ${team.color}38 0%, #18181b 82%)`,
+      }
+    : {
+        background: 'radial-gradient(circle at 50% 28%, rgba(148,163,184,0.22) 0%, #18181b 82%)',
+      };
+
   return (
     <div
       className={`${dims.box} ${radiusClass} relative flex items-center justify-center font-bold shrink-0 overflow-hidden select-none bg-slate-200 dark:bg-slate-800 ${
         team ? '' : 'border-2 border-slate-300 dark:border-slate-700'
       } ${className}`}
-      style={team ? { border: `2.5px solid ${team.color}` } : undefined}
+      style={studioBgStyle}
     >
-      {photoSrc && attempt < 2 ? (
-        <img
-          src={photoSrc}
-          alt={cleanName || 'MLB Player'}
-          loading="lazy"
-          onLoad={(e) => {
-            if (e.currentTarget.naturalWidth === 0) handleImgError();
-          }}
-          onError={handleImgError}
-          className="w-full h-full object-cover object-top block"
-        />
-      ) : (
-        <div className="relative w-full h-full flex items-center justify-center bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-200">
-          {/* Basic Head-and-Shoulders Silhouette */}
+      {/* Clean silhouette + initials underneath while image loads or if unavailable */}
+      {(!photoSrc || attempt >= 2 || !imgState.loaded) && (
+        <div className="absolute inset-0 flex items-center justify-center bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-200">
           <svg
             viewBox="0 0 40 40"
             aria-hidden="true"
@@ -93,6 +99,30 @@ export default function PlayerPortrait({
             {initials}
           </span>
         </div>
+      )}
+
+      {photoSrc && attempt < 2 && (
+        <img
+          src={photoSrc}
+          alt={cleanName || 'MLB Player'}
+          loading="lazy"
+          onLoad={(e) => {
+            const nw = e.currentTarget.naturalWidth;
+            const nh = e.currentTarget.naturalHeight;
+            if (!nw || !nh) {
+              handleImgError();
+              return;
+            }
+            setImgState({
+              loaded: true,
+              mode: nw > nh * 1.08 ? 'landscape' : 'portrait',
+            });
+          }}
+          onError={handleImgError}
+          className={`relative z-10 transition-opacity duration-200 ${
+            imgState.loaded ? 'opacity-100' : 'opacity-0'
+          } ${imgFrameClass}`}
+        />
       )}
     </div>
   );

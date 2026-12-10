@@ -196,7 +196,7 @@ export default function ProfileHub({
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-5 sm:grid-cols-6 md:grid-cols-10 gap-1.5">
+              <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 gap-1.5">
                 {MLB_TEAMS.map((t) => {
                   const active = savedMyTeams.includes(t.abbr);
                   return (
@@ -204,13 +204,23 @@ export default function ProfileHub({
                       key={t.abbr}
                       type="button"
                       onClick={() => toggleStarredTeam(t.abbr)}
-                      className={`px-2 py-1.5 rounded-lg text-xs font-bold border transition ${
+                      title={t.name}
+                      style={
                         active
-                          ? 'bg-sky-600 text-white border-sky-600'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-400'
+                          ? { borderColor: t.color, backgroundColor: `${t.color}28` }
+                          : undefined
+                      }
+                      className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-bold border transition ${
+                        active
+                          ? 'text-slate-900 dark:text-white shadow-sm'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-slate-400'
                       }`}
                     >
-                      {t.abbr}
+                      <span className="w-5 h-5 rounded bg-slate-900 border border-white/10 flex items-center justify-center p-0.5 shrink-0">
+                        {TeamLogo ? <TeamLogo abbr={t.abbr} size="xs" className="!w-4 !h-4" /> : t.abbr}
+                      </span>
+                      <span className="truncate font-stat text-[11px]">{t.abbr}</span>
+                      {active && <Check className="w-3 h-3 text-sky-500 ml-auto shrink-0" />}
                     </button>
                   );
                 })}
