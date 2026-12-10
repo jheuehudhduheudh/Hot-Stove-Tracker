@@ -4,7 +4,7 @@ import {
   CheckCircle2, Clock, AlertTriangle, Users, Trophy, Flame,
   X, ShieldAlert, ArrowLeftRight, Database,
   ExternalLink, DollarSign, Activity, Star, BarChart3, Calendar,
-  ChevronLeft, ChevronRight, Award, Shield, Bookmark, Play, Share2, Check, ArrowUp, History, ChevronDown, Scale, Pin, User, Copy, Newspaper, Palette, Bell, BellRing
+  ChevronLeft, ChevronRight, Award, Shield, Bookmark, Play, Share2, Check, ArrowUp, History, ChevronDown, Scale, Pin, User, Copy, Newspaper, Palette
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import { exportPlayerCardPng, exportCompareCardPng } from './lib/cardExporter';
@@ -115,6 +115,16 @@ function getTeamBadgeStyle(hexColor) {
     color: isLight ? '#0f172a' : '#ffffff',
     border: isVeryDark ? '1px solid rgba(148, 163, 184, 0.38)' : '1px solid rgba(255, 255, 255, 0.12)',
   };
+}
+
+function getTeamBadgeLogoVariant(hexColor) {
+  const hex = String(hexColor || '#334155').replace('#', '');
+  if (hex.length !== 6) return 'dark';
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.62 ? 'light' : 'dark';
 }
 
 const MLB_ABBR_TO_ID = {
@@ -1310,14 +1320,16 @@ export default function App() {
     const rawId = Number(candidate?.playerId ?? candidate?.id ?? candidate?.player_id);
     if (!Number.isInteger(rawId) || rawId <= 0) return;
 
+    const alreadyPinned = pinnedPlayerIdSet.has(rawId);
+    if (!alreadyPinned && !isEligibleToPinPlayer(candidate)) {
+      setSyncNotice('Only MLB players (active, retired, or historical) can be pinned — minor-league prospects are excluded.');
+      return;
+    }
+
     setPinnedPlayers((prev) => {
       const exists = prev.some((p) => Number(p.playerId) === rawId);
       if (exists) {
         return prev.filter((p) => Number(p.playerId) !== rawId);
-      }
-      if (!isEligibleToPinPlayer(candidate)) {
-        setSyncNotice('Only MLB players (active, retired, or historical) can be pinned — minor-league prospects are excluded.');
-        return prev;
       }
       const normalized = normalizePinnedPlayer(candidate);
       if (!normalized) return prev;
@@ -1327,6 +1339,7 @@ export default function App() {
 
   const clearAllPinnedPlayers = () => {
     setPinnedPlayers([]);
+    setPinnedOnlyFeed(false);
   };
 
   const switchMainTab = (nextTab) => {
@@ -1390,72 +1403,6 @@ export default function App() {
       return false;
     }
   });
-
-  // Custom Opening Splash Animation Preference ('always' | 'app' | 'off')
-  const [introMode, setIntroMode] = useState(() => {
-    try {
-      const saved = localStorage.getItem('hst_intro_mode');
-      if (saved === 'always' || saved === 'app' || saved === 'off') return saved;
-    } catch {}
-    return 'always';
-  });
-
-  // Plays reliably on open (skips only on explicit 'off', 'app' while on regular web tab, or direct deep-links)
-  const [introPhase, setIntroPhase] = useState(() => {
-    try {
-      const savedMode = localStorage.getItem('hst_intro_mode') || 'always';
-      if (savedMode === 'off') return 'done';
-      const standalone =
-        window.matchMedia('(display-mode: standalone)').matches ||
-        window.navigator.standalone === true;
-      if (savedMode === 'app' && !standalone) return 'done';
-      const urlParams = getInitialUrlParams();
-      if (urlParams.get('player') || urlParams.get('compare') || urlParams.get('game')) {
-        return 'done';
-      }
-      return 'playing';
-    } catch {
-      return 'playing';
-    }
-  });
-  const introTimersRef = useRef([]);
-
-  // Live Desktop & In-App Notifications state
-  const [notifPrefs, setNotifPrefs] = useState(() => {
-    const defaults = {
-      enabled: false,
-      myTeamsAndPinned: true,
-      majorDeals: true,
-      trades: true,
-      breakingNews: true,
-    };
-    try {
-      const saved = localStorage.getItem('hst_notif_prefs');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return { ...defaults, ...parsed };
-      }
-    } catch {}
-    return defaults;
-  });
-  const [notifPermission, setNotifPermission] = useState(() => {
-    try {
-      return typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
-    } catch {
-      return 'unsupported';
-    }
-  });
-  const [notifMenuOpen, setNotifMenuOpen] = useState(false);
-  const notifMenuRef = useRef(null);
-  const [recentAlerts, setRecentAlerts] = useState([]);
-  const [unreadAlertCount, setUnreadAlertCount] = useState(0);
-  const [liveToastAlert, setLiveToastAlert] = useState(null);
-  const seenTxIdsRef = useRef(null);
-  const seenNewsIdsRef = useRef(null);
-  const notifPrefsRef = useRef(notifPrefs);
-  const notifPermRef = useRef(notifPermission);
-  const savedMyTeamsRef = useRef([]);
-  const pinnedPlayerIdSetRef = useRef(new Set());
 
   // MLB News Tab state
   const [newsArticles, setNewsArticles] = useState([]);
@@ -1918,7 +1865,6 @@ export default function App() {
         .maybeSingle();
 
       if (!error && data) {
-        evaluateTransactionAlerts(data);
         setTransactions(data);
         const syncedIso = meta?.last_synced_at || null;
         if (syncedIso) setLastSyncedAt(syncedIso);
@@ -2049,9 +1995,7 @@ export default function App() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (newsReqIdRef.current !== reqId) return;
-      const incomingArticles = Array.isArray(data?.articles) ? data.articles : [];
-      evaluateNewsAlerts(incomingArticles);
-      setNewsArticles(incomingArticles);
+      setNewsArticles(Array.isArray(data?.articles) ? data.articles : []);
       setNewsSources(Array.isArray(data?.sources) ? data.sources : []);
       setNewsFetchedAt(data?.fetchedAt || new Date().toISOString());
     } catch (err) {
@@ -2140,298 +2084,42 @@ export default function App() {
     }
   };
 
-  // Sync latest refs for notification evaluators & persist preferences
+  // Auto-reset Pinned Feed filter if user unpins their last player so feed never gets stuck empty
   useEffect(() => {
-    notifPrefsRef.current = notifPrefs;
-    try {
-      localStorage.setItem('hst_notif_prefs', JSON.stringify(notifPrefs));
-    } catch {}
-  }, [notifPrefs]);
+    if (pinnedOnlyFeed && pinnedPlayers.length === 0) {
+      setPinnedOnlyFeed(false);
+    }
+  }, [pinnedOnlyFeed, pinnedPlayers.length]);
 
+  // Keep Pinned Players, My Teams, Watchlist, and Team Theme synced across open browser tabs & installed app window
   useEffect(() => {
-    notifPermRef.current = notifPermission;
-  }, [notifPermission]);
-
-  useEffect(() => {
-    savedMyTeamsRef.current = savedMyTeams;
-  }, [savedMyTeams]);
-
-  useEffect(() => {
-    pinnedPlayerIdSetRef.current = pinnedPlayerIdSet;
-  }, [pinnedPlayerIdSet]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('hst_intro_mode', introMode);
-    } catch {}
-  }, [introMode]);
-
-  // Sync Windows / macOS Taskbar & Dock unread badge when installed as a PWA
-  useEffect(() => {
-    try {
-      if (unreadAlertCount > 0 && typeof navigator.setAppBadge === 'function') {
-        navigator.setAppBadge(unreadAlertCount).catch(() => {});
-      } else if (unreadAlertCount === 0 && typeof navigator.clearAppBadge === 'function') {
-        navigator.clearAppBadge().catch(() => {});
+    const onStorageSync = (e) => {
+      if (!e || !e.key) {
+        setPinnedPlayers(loadPinnedPlayers());
+        return;
       }
-    } catch {}
-  }, [unreadAlertCount]);
-
-  // Opening Splash Animation lifecycle (smooth ~1.45s broadcast intro, or crisp ~1.0s fade on reduced-motion)
-  const getIntroDurations = () => {
-    try {
-      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        return { exitMs: 920, doneMs: 1260 };
+      if (e.key.includes('pinned')) {
+        setPinnedPlayers(loadPinnedPlayers());
+      } else if (e.key === 'hst_my_teams') {
+        try {
+          const parsed = e.newValue ? JSON.parse(e.newValue) : [];
+          if (Array.isArray(parsed)) setSavedMyTeams(parsed);
+        } catch {}
+      } else if (e.key === 'hst_watchlist') {
+        try {
+          const parsed = e.newValue ? JSON.parse(e.newValue) : [];
+          if (Array.isArray(parsed)) setWatchlistIds(parsed);
+        } catch {}
+      } else if (e.key === 'hst_team_theme') {
+        const nextTheme = e.newValue && MLB_TEAMS.some((t) => t.abbr === e.newValue) ? e.newValue : 'DEFAULT';
+        setTeamTheme(nextTheme);
+      } else if (e.key === 'hst_theme') {
+        setDarkMode(e.newValue !== 'light');
       }
-    } catch {}
-    return { exitMs: 1380, doneMs: 1800 };
-  };
-
-  const triggerIntroSequence = () => {
-    introTimersRef.current.forEach((id) => clearTimeout(id));
-    introTimersRef.current = [];
-    setAppDownloadModalOpen(false);
-    setIntroPhase('playing');
-    const { exitMs, doneMs } = getIntroDurations();
-    const tExit = setTimeout(() => setIntroPhase('exiting'), exitMs);
-    const tDone = setTimeout(() => setIntroPhase('done'), doneMs);
-    introTimersRef.current = [tExit, tDone];
-  };
-
-  const skipIntroNow = () => {
-    introTimersRef.current.forEach((id) => clearTimeout(id));
-    introTimersRef.current = [];
-    setIntroPhase('done');
-  };
-
-  useEffect(() => {
-    if (introPhase !== 'playing') return undefined;
-    const { exitMs, doneMs } = getIntroDurations();
-    const tExit = setTimeout(() => setIntroPhase('exiting'), exitMs);
-    const tDone = setTimeout(() => setIntroPhase('done'), doneMs);
-    introTimersRef.current = [tExit, tDone];
-    return () => {
-      clearTimeout(tExit);
-      clearTimeout(tDone);
     };
+    window.addEventListener('storage', onStorageSync);
+    return () => window.removeEventListener('storage', onStorageSync);
   }, []);
-
-  // Auto-dismiss live in-app alert toast after 6 seconds
-  useEffect(() => {
-    if (!liveToastAlert) return undefined;
-    const t = setTimeout(() => setLiveToastAlert(null), 6000);
-    return () => clearTimeout(t);
-  }, [liveToastAlert]);
-
-  const dispatchAppAlert = async (alertObj) => {
-    const entry = {
-      id: alertObj.id || `alert-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      title: alertObj.title || 'Hot Stove Tracker',
-      body: alertObj.body || '',
-      tag: alertObj.tag || 'hst-alert',
-      url: alertObj.url || '/',
-      clubAbbr: alertObj.clubAbbr || null,
-      playerId: alertObj.playerId || null,
-      playerName: alertObj.playerName || null,
-      createdAt: new Date().toISOString(),
-    };
-
-    setRecentAlerts((prev) => [entry, ...prev.filter((a) => a.id !== entry.id)].slice(0, 12));
-    setUnreadAlertCount((c) => c + 1);
-    setLiveToastAlert(entry);
-
-    if (notifPermRef.current !== 'granted' || !notifPrefsRef.current?.enabled) return;
-    if (typeof Notification === 'undefined') return;
-
-    const options = {
-      body: entry.body,
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      tag: entry.tag,
-      renotify: false,
-      data: { url: entry.url },
-    };
-
-    try {
-      if ('serviceWorker' in navigator) {
-        const reg = await navigator.serviceWorker.ready;
-        if (reg && typeof reg.showNotification === 'function') {
-          await reg.showNotification(entry.title, options);
-          return;
-        }
-      }
-      const n = new Notification(entry.title, options);
-      n.onclick = () => {
-        window.focus();
-        n.close();
-      };
-    } catch {
-      // Non-fatal if OS blocks notification
-    }
-  };
-
-  const evaluateTransactionAlerts = (incomingRows) => {
-    if (!Array.isArray(incomingRows) || incomingRows.length === 0) return;
-    if (seenTxIdsRef.current === null) {
-      seenTxIdsRef.current = new Set(incomingRows.map((r) => r.external_id || r.id));
-      return;
-    }
-
-    const prefs = notifPrefsRef.current;
-    const newlyArrived = [];
-    for (const row of incomingRows) {
-      const key = row.external_id || row.id;
-      if (!seenTxIdsRef.current.has(key)) {
-        seenTxIdsRef.current.add(key);
-        newlyArrived.push(row);
-      }
-    }
-
-    if (!prefs?.enabled || newlyArrived.length === 0) return;
-
-    const myTeams = savedMyTeamsRef.current || [];
-    const pinnedSet = pinnedPlayerIdSetRef.current || new Set();
-    let fired = 0;
-
-    for (const tx of newlyArrived) {
-      if (fired >= 2) break;
-      if (tx.status === 'VOIDED' || !isMajorLeagueMove(tx)) continue;
-
-      const involvedTeams = [tx.to_team, tx.from_team, tx.team_a, tx.team_b].filter(Boolean);
-      const isMyTeam = myTeams.length > 0 && involvedTeams.some((t) => myTeams.includes(t));
-      const isPinned =
-        (tx.player_id && pinnedSet.has(Number(tx.player_id))) ||
-        [...(tx.team_a_receives || []), ...(tx.team_b_receives || [])].some(
-          (p) => p?.playerId && pinnedSet.has(Number(p.playerId))
-        );
-      const isMajor =
-        Number(tx.total_value_millions || 0) >= 20 || Number(tx.contract_years || 0) >= 3;
-      const isTrade = tx.move_type === 'TRADE';
-
-      const shouldNotify =
-        (prefs.myTeamsAndPinned && (isMyTeam || isPinned)) ||
-        (prefs.majorDeals && isMajor) ||
-        (prefs.trades && isTrade);
-
-      if (!shouldNotify) continue;
-
-      const clubAbbr = tx.to_team || tx.team_a || tx.from_team || null;
-      const dealParts = [
-        tx.contract_years ? `${tx.contract_years} yr${tx.contract_years > 1 ? 's' : ''}` : null,
-        tx.total_value_millions > 0 ? formatMoneyMillions(tx.total_value_millions) : null,
-      ].filter(Boolean);
-      const prefix = isTrade ? 'MLB Trade' : isMajor ? 'Major MLB Deal' : 'MLB Transaction';
-      const title = clubAbbr ? `${prefix} • ${clubAbbr}` : prefix;
-      const body = `${decodeHtml(tx.headline)}${dealParts.length > 0 ? ` (${dealParts.join(' / ')})` : ''}`;
-
-      dispatchAppAlert({
-        id: `tx-${tx.external_id || tx.id}`,
-        title,
-        body,
-        tag: `hst-tx-${tx.external_id || tx.id}`,
-        url: tx.player_id ? `/?player=${tx.player_id}` : clubAbbr ? `/?tab=teamHub&team=${clubAbbr}` : '/',
-        clubAbbr,
-        playerId: tx.player_id || null,
-        playerName: tx.player_name || null,
-      });
-      fired += 1;
-    }
-  };
-
-  const evaluateNewsAlerts = (incomingArticles) => {
-    if (!Array.isArray(incomingArticles) || incomingArticles.length === 0) return;
-    if (seenNewsIdsRef.current === null) {
-      seenNewsIdsRef.current = new Set(incomingArticles.map((a) => a.id));
-      return;
-    }
-
-    const prefs = notifPrefsRef.current;
-    const newlyArrived = [];
-    for (const art of incomingArticles) {
-      if (!seenNewsIdsRef.current.has(art.id)) {
-        seenNewsIdsRef.current.add(art.id);
-        newlyArrived.push(art);
-      }
-    }
-
-    if (!prefs?.enabled || !prefs.breakingNews || newlyArrived.length === 0) return;
-
-    const myTeams = savedMyTeamsRef.current || [];
-    const candidate = newlyArrived.find(
-      (a) =>
-        a.category === 'lockout' ||
-        a.category === 'signings' ||
-        a.category === 'trades' ||
-        (myTeams.length > 0 && Array.isArray(a.teams) && a.teams.some((t) => myTeams.includes(t)))
-    );
-
-    if (candidate) {
-      dispatchAppAlert({
-        id: `news-${candidate.id}`,
-        title: `${candidate.category === 'lockout' ? 'MLB Lockout & CBA' : 'MLB Breaking News'} • ${candidate.source}`,
-        body: candidate.title,
-        tag: `hst-news-${candidate.id}`,
-        url: candidate.url || '/?tab=news',
-        clubAbbr: candidate.teams?.[0] || null,
-      });
-    }
-  };
-
-  const toggleNotificationsMaster = async () => {
-    if (typeof Notification === 'undefined') {
-      setNotifPermission('unsupported');
-      return;
-    }
-
-    if (notifPrefs.enabled) {
-      setNotifPrefs((prev) => ({ ...prev, enabled: false }));
-      return;
-    }
-
-    let perm = Notification.permission;
-    if (perm === 'default') {
-      try {
-        perm = await Notification.requestPermission();
-      } catch {
-        perm = 'denied';
-      }
-    }
-    setNotifPermission(perm);
-
-    if (perm === 'granted') {
-      setNotifPrefs((prev) => ({ ...prev, enabled: true }));
-      notifPrefsRef.current = { ...notifPrefsRef.current, enabled: true };
-      notifPermRef.current = 'granted';
-      dispatchAppAlert({
-        id: `welcome-${Date.now()}`,
-        title: 'Hot Stove Tracker Alerts Enabled',
-        body: 'You will get live notifications for trades, major deals, your teams, and breaking MLB news.',
-        tag: 'hst-welcome',
-        url: '/',
-      });
-    }
-  };
-
-  const sendTestNotification = () => {
-    dispatchAppAlert({
-      id: `test-${Date.now()}`,
-      title: 'Hot Stove Tracker • Test Alert',
-      body: 'Desktop notifications are working! You will be alerted when major MLB moves or news drop.',
-      tag: 'hst-test-alert',
-      url: '/',
-      clubAbbr: teamTheme !== 'DEFAULT' ? teamTheme : null,
-    });
-  };
-
-  // Gentle 3-minute background check when Desktop Notifications are active
-  useEffect(() => {
-    if (!notifPrefs.enabled || notifPermission !== 'granted') return undefined;
-    const pollId = setInterval(() => {
-      fetchTransactions(false);
-      fetchNews(false, true);
-    }, 3 * 60 * 1000);
-    return () => clearInterval(pollId);
-  }, [notifPrefs.enabled, notifPermission]);
 
   // Open direct-linked ?player= or ?game= on first load
   useEffect(() => {
@@ -2617,16 +2305,12 @@ export default function App() {
       }
 
       if (e.key === 'Escape') {
-        if (introPhase !== 'done') {
-          skipIntroNow();
-        } else if (appDownloadModalOpen) {
+        if (appDownloadModalOpen) {
           setAppDownloadModalOpen(false);
         } else if (shortcutsModalOpen) {
           setShortcutsModalOpen(false);
         } else if (playerSearchOpen) {
           setPlayerSearchOpen(false);
-        } else if (notifMenuOpen) {
-          setNotifMenuOpen(false);
         } else if (themeMenuOpen) {
           setThemeMenuOpen(false);
         } else if (exportMenuOpen) {
@@ -2651,11 +2335,9 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    introPhase,
     appDownloadModalOpen,
     shortcutsModalOpen,
     playerSearchOpen,
-    notifMenuOpen,
     themeMenuOpen,
     exportMenuOpen,
     selectedGamePk,
@@ -2673,9 +2355,9 @@ export default function App() {
     } catch {}
   }, [compactFeed]);
 
-  // Close desktop Team Filter, Export, Theme Picker & Notifications dropdowns when clicking outside
+  // Close desktop Team Filter, Export & Theme Picker dropdowns when clicking outside
   useEffect(() => {
-    if (!teamMenuOpen && !exportMenuOpen && !themeMenuOpen && !notifMenuOpen) return;
+    if (!teamMenuOpen && !exportMenuOpen && !themeMenuOpen) return;
     const onDocMouseDown = (e) => {
       if (teamMenuOpen && teamMenuRef.current && !teamMenuRef.current.contains(e.target)) {
         setTeamMenuOpen(false);
@@ -2686,13 +2368,10 @@ export default function App() {
       if (themeMenuOpen && themeMenuRef.current && !themeMenuRef.current.contains(e.target)) {
         setThemeMenuOpen(false);
       }
-      if (notifMenuOpen && notifMenuRef.current && !notifMenuRef.current.contains(e.target)) {
-        setNotifMenuOpen(false);
-      }
     };
     document.addEventListener('mousedown', onDocMouseDown);
     return () => document.removeEventListener('mousedown', onDocMouseDown);
-  }, [teamMenuOpen, exportMenuOpen, themeMenuOpen, notifMenuOpen]);
+  }, [teamMenuOpen, exportMenuOpen, themeMenuOpen]);
 
   // Auto-dismiss sync toast banner cleanly after 5 seconds
   useEffect(() => {
@@ -3540,167 +3219,6 @@ export default function App() {
               <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">{syncing ? 'Syncing...' : 'Sync'}</span>
             </button>
-
-            <div ref={notifMenuRef} className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setNotifMenuOpen((o) => {
-                    const next = !o;
-                    if (next) setUnreadAlertCount(0);
-                    return next;
-                  });
-                }}
-                aria-label="Live MLB Alerts & Notifications"
-                title={
-                  notifPrefs.enabled && notifPermission === 'granted'
-                    ? 'Live Alerts Active (click to manage)'
-                    : 'Turn on Live MLB Alerts'
-                }
-                className={`relative inline-flex items-center justify-center p-1.5 rounded-lg border transition ${
-                  notifMenuOpen || (notifPrefs.enabled && notifPermission === 'granted')
-                    ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-400'
-                    : 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-sky-500'
-                }`}
-              >
-                {notifPrefs.enabled && notifPermission === 'granted' ? (
-                  <BellRing className="w-4 h-4 text-sky-500" />
-                ) : (
-                  <Bell className="w-4 h-4" />
-                )}
-                {unreadAlertCount > 0 ? (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white font-stat text-[9px] font-black flex items-center justify-center shadow-sm">
-                    {unreadAlertCount > 9 ? '9+' : unreadAlertCount}
-                  </span>
-                ) : notifPrefs.enabled && notifPermission === 'granted' ? (
-                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                ) : null}
-              </button>
-
-              {notifMenuOpen && (
-                <div className="absolute right-0 mt-2 w-[min(360px,calc(100vw-1.5rem))] rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 shadow-2xl z-50 animate-pop-in overflow-hidden">
-                  <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-950/60">
-                    <div>
-                      <div className="text-xs font-extrabold flex items-center gap-1.5">
-                        <BellRing className="w-3.5 h-3.5 text-sky-500" />
-                        <span>Live App Alerts</span>
-                      </div>
-                      <p className="text-[10px] text-slate-400 mt-0.5">
-                        {notifPermission === 'denied'
-                          ? 'Blocked in browser site settings'
-                          : notifPermission === 'unsupported'
-                          ? 'Not supported in this browser'
-                          : notifPrefs.enabled && notifPermission === 'granted'
-                          ? 'Checking live moves & news every 3 min'
-                          : 'Get Windows & browser alerts for MLB moves'}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={notifPermission === 'unsupported'}
-                      onClick={toggleNotificationsMaster}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition shrink-0 ${
-                        notifPrefs.enabled && notifPermission === 'granted'
-                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 hover:bg-rose-500/15 hover:text-rose-500 hover:border-rose-500/30'
-                          : 'bg-sky-600 hover:bg-sky-500 text-white'
-                      }`}
-                    >
-                      {notifPrefs.enabled && notifPermission === 'granted' ? 'On' : 'Enable'}
-                    </button>
-                  </div>
-
-                  {notifPermission === 'denied' && (
-                    <div className="px-4 py-2.5 bg-rose-500/10 border-b border-rose-500/20 text-[11px] text-rose-600 dark:text-rose-300 leading-snug">
-                      Notifications are blocked. Click the lock/tune icon beside your address bar → <strong>Notifications → Allow</strong>, then reload.
-                    </div>
-                  )}
-
-                  <div className="p-3 space-y-1.5 border-b border-slate-100 dark:border-slate-800">
-                    {[
-                      { key: 'myTeamsAndPinned', label: 'My Teams & Pinned Players', desc: 'Any move for your starred clubs or pins' },
-                      { key: 'majorDeals', label: 'Major Signings ($20M+ / 3+ yrs)', desc: 'Blockbuster contracts & extensions' },
-                      { key: 'trades', label: 'Official MLB Trades', desc: 'All MLB-level club trades' },
-                      { key: 'breakingNews', label: 'Lockout & Breaking News', desc: 'CBA updates & top wire stories' },
-                    ].map((opt) => (
-                      <label
-                        key={opt.key}
-                        className="flex items-center justify-between gap-2.5 px-2 py-1.5 rounded-lg hover:bg-slate-100/80 dark:hover:bg-slate-800/60 cursor-pointer transition"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold leading-tight">{opt.label}</div>
-                          <div className="text-[10px] text-slate-400 truncate">{opt.desc}</div>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={Boolean(notifPrefs[opt.key])}
-                          onChange={(e) =>
-                            setNotifPrefs((prev) => ({ ...prev, [opt.key]: e.target.checked }))
-                          }
-                          className="rounded text-sky-600 focus:ring-sky-500 shrink-0"
-                        />
-                      </label>
-                    ))}
-
-                    <div className="pt-1.5 flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={sendTestNotification}
-                        className="flex-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:border-sky-500 hover:text-sky-500 transition"
-                      >
-                        Send Test Notification
-                      </button>
-                      {recentAlerts.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setRecentAlerts([])}
-                          className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-400 hover:text-rose-500 transition"
-                        >
-                          Clear
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="max-h-48 overflow-y-auto p-2.5 space-y-1.5">
-                    {recentAlerts.length === 0 ? (
-                      <p className="py-4 text-center text-[11px] text-slate-400">
-                        No alerts yet this session. Click <strong>Send Test Notification</strong> above to try it out!
-                      </p>
-                    ) : (
-                      recentAlerts.map((al) => (
-                        <button
-                          key={al.id}
-                          type="button"
-                          onClick={() => {
-                            setNotifMenuOpen(false);
-                            if (al.playerId) {
-                              openPlayerModal(al.playerId, al.playerName || 'MLB Player', al.clubAbbr);
-                            } else if (al.url && /^https?:\/\//i.test(al.url)) {
-                              window.open(al.url, '_blank', 'noopener,noreferrer');
-                            } else if (al.clubAbbr) {
-                              openTeamHub(al.clubAbbr);
-                            }
-                          }}
-                          className="w-full p-2 rounded-lg bg-slate-50/80 dark:bg-slate-950/70 hover:bg-slate-100 dark:hover:bg-slate-800/80 text-left transition space-y-0.5 border border-slate-200/60 dark:border-slate-800"
-                        >
-                          <div className="flex items-center justify-between gap-2 text-[10px]">
-                            <span className="font-extrabold text-sky-600 dark:text-sky-400 truncate">
-                              {al.title}
-                            </span>
-                            <span className="text-slate-400 shrink-0">
-                              {formatRelativeCardTime(al.createdAt)}
-                            </span>
-                          </div>
-                          <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 line-clamp-2 leading-snug">
-                            {al.body}
-                          </div>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
 
             <div ref={themeMenuRef} className="relative">
               <button
@@ -6154,7 +5672,7 @@ export default function App() {
                                           style={getTeamBadgeStyle(tInfo.color)}
                                           title={`Open ${tInfo.name} Team Hub`}
                                         >
-                                          <TeamLogo abbr={tInfo.abbr} size="xs" className="!w-3.5 !h-3.5" />
+                                          <TeamLogo abbr={tInfo.abbr} size="xs" variant={getTeamBadgeLogoVariant(tInfo.color)} className="!w-3.5 !h-3.5" />
                                           <span>{tInfo.abbr}</span>
                                         </button>
                                         <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
@@ -6295,7 +5813,7 @@ export default function App() {
                                       style={getTeamBadgeStyle(destTeam.color)}
                                       title={`View ${destTeam.name} Hub`}
                                     >
-                                      <TeamLogo abbr={destTeam.abbr} size="xs" className="!w-3.5 !h-3.5" />
+                                      <TeamLogo abbr={destTeam.abbr} size="xs" variant={getTeamBadgeLogoVariant(destTeam.color)} className="!w-3.5 !h-3.5" />
                                       <span>{destTeam.abbr}</span>
                                     </button>
                                     {isReportedArticleCard ? (
@@ -8065,7 +7583,7 @@ export default function App() {
                                 >
                                   <td className="py-2.5 pl-4 pr-2 font-bold flex items-center gap-2">
                                     <span className="w-6 h-6 rounded-lg bg-slate-900/90 dark:bg-slate-950 border border-slate-700/40 flex items-center justify-center p-0.5 shrink-0">
-                                      <TeamLogo abbr={tInfo.abbr} size="xs" variant={darkMode ? 'dark' : 'light'} />
+                                      <TeamLogo abbr={tInfo.abbr} size="xs" variant="dark" />
                                     </span>
                                     <span className="truncate">{tInfo.short}</span>
                                     {t.clinchIndicator && (
@@ -8839,15 +8357,34 @@ export default function App() {
                         <p className="text-xs text-slate-400">No logged additions yet.</p>
                       ) : (
                         <ul className="space-y-2.5 text-sm">
-                          {additions.map((a) => (
+                          {additions.map((a) => {
+                            const receivedLegs =
+                              a.move_type === 'TRADE'
+                                ? a.team_a === hubTeam
+                                  ? a.team_a_receives || []
+                                  : a.team_b === hubTeam
+                                  ? a.team_b_receives || []
+                                  : []
+                                : [];
+                            const primaryLeg = receivedLegs.find((p) => p?.playerId) || null;
+                            const resolvedId = a.player_id || primaryLeg?.playerId || null;
+                            const resolvedName = a.player_name || primaryLeg?.playerName || '';
+                            const isTradeNoPlayer = a.move_type === 'TRADE' && !resolvedId;
+                            return (
                             <li
                               key={a.id}
-                              onClick={() => a.player_id && openPlayerModal(a.player_id, a.player_name, hubTeam)}
+                              onClick={() => resolvedId && openPlayerModal(resolvedId, resolvedName, hubTeam)}
                               className={`p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-800 flex items-start gap-3 transition ${
-                                a.player_id ? 'cursor-pointer hover:border-emerald-500/40' : ''
+                                resolvedId ? 'cursor-pointer hover:border-emerald-500/40' : ''
                               }`}
                             >
-                              <PlayerAvatar playerId={a.player_id} playerName={a.player_name} teamAbbr={hubTeam} size="sm" />
+                              {isTradeNoPlayer ? (
+                                <span className="w-10 h-10 rounded-full shrink-0 flex items-center justify-center bg-emerald-500/12 border border-emerald-500/30 text-emerald-500">
+                                  <ArrowLeftRight className="w-4 h-4" />
+                                </span>
+                              ) : (
+                                <PlayerAvatar playerId={resolvedId} playerName={resolvedName} teamAbbr={hubTeam} size="sm" />
+                              )}
                               <div className="min-w-0 flex-1">
                                 <div className="font-bold text-xs sm:text-sm leading-snug">{decodeHtml(a.headline)}</div>
                                 <div className="text-[11px] text-slate-400 mt-1 flex flex-wrap items-center gap-1.5">
@@ -8871,7 +8408,8 @@ export default function App() {
                                 </div>
                               </div>
                             </li>
-                          ))}
+                            );
+                          })}
                         </ul>
                       )}
                     </div>
@@ -8889,15 +8427,34 @@ export default function App() {
                         <p className="text-xs text-slate-400">No logged departures yet.</p>
                       ) : (
                         <ul className="space-y-2.5 text-sm">
-                          {subtractions.map((s) => (
+                          {subtractions.map((s) => {
+                            const sentLegs =
+                              s.move_type === 'TRADE'
+                                ? s.team_b === hubTeam
+                                  ? s.team_a_receives || []
+                                  : s.team_a === hubTeam
+                                  ? s.team_b_receives || []
+                                  : []
+                                : [];
+                            const primaryLeg = sentLegs.find((p) => p?.playerId) || null;
+                            const resolvedId = s.player_id || primaryLeg?.playerId || null;
+                            const resolvedName = s.player_name || primaryLeg?.playerName || '';
+                            const isTradeNoPlayer = s.move_type === 'TRADE' && !resolvedId;
+                            return (
                             <li
                               key={s.id}
-                              onClick={() => s.player_id && openPlayerModal(s.player_id, s.player_name, hubTeam)}
+                              onClick={() => resolvedId && openPlayerModal(resolvedId, resolvedName, hubTeam)}
                               className={`p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-800 flex items-start gap-3 transition ${
-                                s.player_id ? 'cursor-pointer hover:border-rose-500/40' : ''
+                                resolvedId ? 'cursor-pointer hover:border-rose-500/40' : ''
                               }`}
                             >
-                              <PlayerAvatar playerId={s.player_id} playerName={s.player_name} teamAbbr={hubTeam} size="sm" />
+                              {isTradeNoPlayer ? (
+                                <span className="w-10 h-10 rounded-full shrink-0 flex items-center justify-center bg-rose-500/12 border border-rose-500/30 text-rose-500">
+                                  <ArrowLeftRight className="w-4 h-4" />
+                                </span>
+                              ) : (
+                                <PlayerAvatar playerId={resolvedId} playerName={resolvedName} teamAbbr={hubTeam} size="sm" />
+                              )}
                               <div className="min-w-0 flex-1">
                                 <div className="font-bold text-xs sm:text-sm leading-snug">{decodeHtml(s.headline)}</div>
                                 <div className="text-[11px] text-slate-400 mt-1 flex flex-wrap items-center gap-1.5">
@@ -8909,7 +8466,8 @@ export default function App() {
                                 </div>
                               </div>
                             </li>
-                          ))}
+                            );
+                          })}
                         </ul>
                       )}
                     </div>
@@ -9347,7 +8905,7 @@ export default function App() {
                                   <td className="py-3 px-2 whitespace-nowrap">
                                     <div className="flex items-center gap-2.5">
                                       <span className="w-7 h-7 rounded-md bg-slate-900/90 dark:bg-slate-950 border border-slate-700/40 flex items-center justify-center p-0.5 shrink-0">
-                                        <TeamLogo abbr={t.abbr} size="xs" variant={darkMode ? 'dark' : 'light'} />
+                                        <TeamLogo abbr={t.abbr} size="xs" variant="dark" />
                                       </span>
                                       <div className="min-w-0">
                                         <div className="font-bold text-xs sm:text-sm leading-tight">
@@ -9578,28 +9136,23 @@ export default function App() {
               Made by Brandon Au
             </p>
             <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setAppDownloadModalOpen(true)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-extrabold bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30 hover:bg-sky-500/25 transition"
-                title={
-                  isStandaloneApp
-                    ? 'Desktop App settings, link handling & intro animation'
-                    : 'Install Hot Stove Tracker as a standalone Desktop / Mobile App'
-                }
-              >
-                <Download className="w-3 h-3" />
-                <span>{isStandaloneApp ? 'App Settings' : 'Install App'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={triggerIntroSequence}
-                className="hidden sm:inline-flex items-center gap-1 text-[10px] font-bold text-slate-400 hover:text-sky-500 transition"
-                title="Replay opening stadium animation"
-              >
-                <Play className="w-2.5 h-2.5 fill-current" />
-                <span>Replay Intro</span>
-              </button>
+              {!isStandaloneApp && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (installPromptEvent) {
+                      handleInstallDesktopApp();
+                    } else {
+                      setAppDownloadModalOpen(true);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-extrabold bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30 hover:bg-sky-500/25 transition"
+                  title="Install Hot Stove Tracker as a standalone Desktop / Mobile App"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>Install App</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShortcutsModalOpen(true)}
@@ -10607,250 +10160,51 @@ export default function App() {
               <div className="flex items-center gap-2.5">
                 <BrandLogo className="w-7 h-7" />
                 <div>
-                  <h3 className="text-sm font-extrabold leading-tight">
-                    {isStandaloneApp ? 'Desktop App Settings' : 'Install Hot Stove Tracker'}
-                  </h3>
-                  <p className="text-[11px] text-slate-400">
-                    {isStandaloneApp
-                      ? 'Running in Standalone App Mode • Auto-Synced'
-                      : 'Standalone Desktop & Mobile App • Auto-Updates'}
-                  </p>
+                  <h3 className="text-sm font-extrabold leading-tight">Install Hot Stove Tracker</h3>
+                  <p className="text-[11px] text-slate-400">Same live web app in its own window</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setAppDownloadModalOpen(false)}
-                aria-label="Close app settings dialog"
+                aria-label="Close install dialog"
                 className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 space-y-3.5 max-h-[80vh] overflow-y-auto">
-              {/* Section 1: Opening Animation Mode (Always / App Only / Off) */}
-              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-extrabold">Opening Stadium Animation</div>
-                    <p className="text-[10px] text-slate-400">
-                      Choose when the broadcast splash plays on open
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={triggerIntroSequence}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-extrabold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-sky-500 hover:text-sky-500 transition shrink-0"
-                  >
-                    <Play className="w-2.5 h-2.5 fill-current" />
-                    <span>Preview</span>
-                  </button>
-                </div>
+            <div className="p-4 space-y-3">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Install Hot Stove Tracker directly from your browser for a dedicated Desktop or Home Screen icon—it stays 100% synced with the live website automatically.
+              </p>
 
-                <div className="grid grid-cols-3 gap-1.5">
-                  {[
-                    { id: 'always', label: 'Always' },
-                    { id: 'app', label: 'App Only' },
-                    { id: 'off', label: 'Off' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setIntroMode(opt.id)}
-                      className={`py-1.5 rounded-lg text-[11px] font-bold border transition ${
-                        introMode === opt.id
-                          ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-400'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-slate-400'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Section 2: Install App (only when browsing in regular web tab) */}
-              {!isStandaloneApp && (
-                <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 space-y-2.5">
-                  <div className="text-xs font-extrabold">Install as Desktop or Mobile App</div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Adds a dedicated Desktop &amp; Taskbar icon, unread badge counter, and live notifications—auto-updating with every web update.
-                  </p>
-
-                  {installPromptEvent ? (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await handleInstallDesktopApp();
-                        setAppDownloadModalOpen(false);
-                      }}
-                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-extrabold bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition"
-                    >
-                      <Download className="w-4 h-4" />
-                      <span>Install Now (1 Click)</span>
-                    </button>
-                  ) : (
-                    <div className="space-y-1.5 text-[11px] text-slate-600 dark:text-slate-300">
-                      <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                        <strong>Windows (Edge / Chrome):</strong> Click the <strong>Install App</strong> icon on the right side of your address bar, or open menu (<strong>⋯</strong>) → <strong>Apps → Install this site as an app</strong>.
-                      </div>
-                      <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                        <strong>iPhone / iPad (Safari):</strong> Tap <strong>Share</strong> → <strong>Add to Home Screen</strong>.
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Section 3: Open Links in Browser vs. App Control */}
-              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-extrabold">Web vs. App Link Behavior</span>
-                  <button
-                    type="button"
-                    onClick={copyShareUrl}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-sky-500 hover:text-sky-500 transition shrink-0"
-                  >
-                    {copiedLink ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-                    <span>{copiedLink ? 'Copied URL' : 'Copy Web URL'}</span>
-                  </button>
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Want clicked links to stay in a browser tab instead of jumping straight into the installed app? Turn off automatic link handling once in your browser:
-                </p>
-                <div className="space-y-1 text-[10.5px] text-slate-600 dark:text-slate-300">
-                  <div>
-                    <strong>Edge:</strong> Visit <code className="px-1 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 font-stat text-[10px]">edge://apps</code> → <strong>Details</strong> → turn off <strong>Link handling</strong>.
-                  </div>
-                  <div>
-                    <strong>Chrome:</strong> Open app menu (<strong>⋮</strong>) → <strong>App info → App settings</strong> → turn off <strong>Open supported links</strong>.
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Live In-App Breaking Alert Toast */}
-      {liveToastAlert && (
-        <div className="fixed bottom-20 lg:bottom-6 left-4 right-4 sm:right-auto sm:w-[370px] z-50 hst-toast-in">
-          <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-2xl p-3.5 flex items-start gap-3">
-            <div className="w-9 h-9 rounded-lg bg-sky-500/15 border border-sky-500/25 flex items-center justify-center shrink-0">
-              {liveToastAlert.clubAbbr ? (
-                <TeamLogo abbr={liveToastAlert.clubAbbr} size="xs" className="!w-6 !h-6" />
+              {installPromptEvent ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await handleInstallDesktopApp();
+                    setAppDownloadModalOpen(false);
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-extrabold bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Install App</span>
+                </button>
               ) : (
-                <BellRing className="w-4 h-4 text-sky-500" />
+                <div className="space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
+                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <strong>Windows (Edge / Chrome):</strong> Click the <strong>Install</strong> icon on the right side of the address bar, or open menu (<strong>⋯</strong>) → <strong>Apps → Install this site as an app</strong>.
+                  </div>
+                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <strong>iPhone / iPad (Safari):</strong> Tap <strong>Share</strong> → <strong>Add to Home Screen</strong>.
+                  </div>
+                </div>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                const al = liveToastAlert;
-                setLiveToastAlert(null);
-                if (al.playerId) {
-                  openPlayerModal(al.playerId, al.playerName || 'MLB Player', al.clubAbbr);
-                } else if (al.url && /^https?:\/\//i.test(al.url)) {
-                  window.open(al.url, '_blank', 'noopener,noreferrer');
-                } else if (al.clubAbbr) {
-                  openTeamHub(al.clubAbbr);
-                }
-              }}
-              className="min-w-0 flex-1 text-left"
-            >
-              <div className="text-[11px] font-extrabold text-sky-600 dark:text-sky-400 truncate">
-                {liveToastAlert.title}
-              </div>
-              <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 line-clamp-2 leading-snug mt-0.5">
-                {liveToastAlert.body}
-              </div>
-            </button>
-            <button
-              type="button"
-              onClick={() => setLiveToastAlert(null)}
-              aria-label="Dismiss alert"
-              className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
           </div>
         </div>
       )}
-
-      {/* Custom Broadcast Opening Splash Animation (Theme-Aware & Click-to-Skip) */}
-      {introPhase !== 'done' && (() => {
-        const introClub = teamTheme !== 'DEFAULT' ? getTeamInfo(teamTheme) : null;
-        return (
-          <div
-            onClick={skipIntroNow}
-            role="presentation"
-            className={`fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden select-none cursor-pointer transition-all duration-[420ms] ease-out ${
-              introPhase === 'exiting' ? 'opacity-0 scale-[1.04] pointer-events-none' : 'opacity-100 scale-100'
-            }`}
-            style={{
-              backgroundColor: 'var(--hst-bg-dark)',
-              backgroundImage:
-                'radial-gradient(ellipse 75% 55% at 50% 42%, rgba(var(--hst-accent-rgb), 0.34), transparent 72%), radial-gradient(ellipse 60% 45% at 50% 85%, rgba(var(--hst-accent-2-rgb), 0.18), transparent 70%)',
-            }}
-          >
-            {/* Expanding Baseball Diamond Spotlight Geometry */}
-            <div
-              aria-hidden="true"
-              className="hst-intro-diamond pointer-events-none absolute w-72 h-72 sm:w-96 sm:h-96 rounded-3xl border border-white/15"
-              style={{ boxShadow: '0 0 80px rgba(var(--hst-accent-rgb), 0.22)' }}
-            />
-
-            {/* Logo Medallion + Dual Pulse Rings */}
-            <div className="relative flex items-center justify-center">
-              <span
-                aria-hidden="true"
-                className="hst-intro-ring-1 pointer-events-none absolute w-24 h-24 rounded-full border-2"
-                style={{ borderColor: 'rgba(var(--hst-accent-rgb), 0.65)' }}
-              />
-              <span
-                aria-hidden="true"
-                className="hst-intro-ring-2 pointer-events-none absolute w-24 h-24 rounded-full border"
-                style={{ borderColor: 'rgba(var(--hst-accent-2-rgb), 0.5)' }}
-              />
-              <div className="hst-intro-logo relative z-10 p-2 rounded-3xl bg-white/[0.04] border border-white/15 shadow-2xl">
-                <BrandLogo className="w-20 h-20 sm:w-24 sm:h-24" />
-              </div>
-            </div>
-
-            {/* Wordmark & Active Club Edition Subtitle */}
-            <div className="mt-6 text-center px-4 space-y-2 relative z-10">
-              <div className="hst-intro-title font-display text-2xl sm:text-3xl font-black text-white uppercase">
-                HOT STOVE TRACKER
-              </div>
-              <div className="hst-intro-sub flex items-center justify-center gap-2 text-[11px] font-stat font-bold uppercase tracking-[0.2em] text-zinc-400">
-                {introClub ? (
-                  <>
-                    <TeamLogo abbr={introClub.abbr} size="xs" className="!w-4 !h-4" />
-                    <span className="text-zinc-200">{introClub.name} Edition</span>
-                  </>
-                ) : (
-                  <span>Live MLB Wire • Free Agency • Statcast</span>
-                )}
-              </div>
-            </div>
-
-            {/* Sleek Progress Sweep Bar */}
-            <div className="mt-7 w-44 sm:w-52 h-[3px] rounded-full bg-white/10 overflow-hidden relative z-10">
-              <div
-                className="hst-intro-bar h-full w-full rounded-full"
-                style={{
-                  background:
-                    'linear-gradient(90deg, var(--hst-accent) 0%, var(--hst-accent-secondary) 100%)',
-                }}
-              />
-            </div>
-
-            <span className="hst-intro-sub mt-5 text-[10px] font-semibold text-zinc-500 tracking-wide">
-              Click anywhere to skip
-            </span>
-          </div>
-        );
-      })()}
 
       {shortcutsModalOpen && (
         <div
