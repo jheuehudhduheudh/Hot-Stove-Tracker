@@ -1,0 +1,6 @@
+{
+  "version": "1.1.0",
+  "releasedAt": "2026-12-09",
+  "downloadUrl": "https://hot-stove-tracker.vercel.app/Hot-Stove-Tracker-Windows-Launcher.zip",
+  "notes": "Custom Windows WPF Launcher with 30-team themes, direct tab launch, and GitHub auto-update check."
+}
