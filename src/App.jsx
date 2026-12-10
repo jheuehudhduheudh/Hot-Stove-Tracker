@@ -329,6 +329,15 @@ const TEAM_THEME_SECONDARY = {
   ATL: '#13274F', CWS: '#94A3B8', MIA: '#EF3340', NYY: '#94A3B8', MIL: '#FFC52F',
 };
 
+const MLB_CLUB_URL_SLUGS = {
+  LAA: 'angels', ARI: 'dbacks', BAL: 'orioles', BOS: 'redsox', CHC: 'cubs',
+  CIN: 'reds', CLE: 'guardians', COL: 'rockies', DET: 'tigers', HOU: 'astros',
+  KC: 'royals', LAD: 'dodgers', WSH: 'nationals', NYM: 'mets', ATH: 'athletics',
+  PIT: 'pirates', SD: 'padres', SEA: 'mariners', SF: 'giants', STL: 'cardinals',
+  TB: 'rays', TEX: 'rangers', TOR: 'bluejays', MIN: 'twins', PHI: 'phillies',
+  ATL: 'braves', CWS: 'whitesox', MIA: 'marlins', NYY: 'yankees', MIL: 'brewers',
+};
+
 // Computes rich, contrast-safe stadium surfaces, borders, button colors & accents for any MLB club
 function computeTeamThemeVars(hexColor, secondaryHex = null) {
   const parseHex = (hex) => {
@@ -1177,11 +1186,15 @@ export default function App() {
 
   const [teamTheme, setTeamTheme] = useState(() => {
     try {
+      const urlTheme = (getInitialUrlParams().get('theme') || '').toUpperCase().trim();
+      if (urlTheme === 'DEFAULT') return 'DEFAULT';
+      if (urlTheme && MLB_TEAMS.some((t) => t.abbr === urlTheme)) return urlTheme;
       const saved = localStorage.getItem('hst_team_theme');
       if (saved && MLB_TEAMS.some((t) => t.abbr === saved)) return saved;
     } catch {}
     return 'DEFAULT';
   });
+  const [lockoutBannerDismissed, setLockoutBannerDismissed] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [themeSearch, setThemeSearch] = useState('');
   const [themeLeagueFilter, setThemeLeagueFilter] = useState('ALL'); // 'ALL' | 'AL' | 'NL'
@@ -2573,8 +2586,32 @@ export default function App() {
     }
   };
 
+  // Shared app-wide deduplication: collapses duplicate trade rows before Feed, Pulse, Top Spenders, Ticker & Team Hub
+  const dedupedTransactions = useMemo(() => {
+    const out = [];
+    const seenTradeKeys = new Map();
+    for (const tx of transactions || []) {
+      if (tx.move_type === 'TRADE') {
+        const pairKey = [tx.team_a || tx.to_team || '', tx.team_b || tx.from_team || ''].sort().join(':');
+        const normHl = decodeHtml(tx.headline || '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, ' ')
+          .trim();
+        const tKey = `${pairKey}|${normHl}`;
+        const ts = tx.reported_at ? new Date(tx.reported_at).getTime() : 0;
+        const prevTs = seenTradeKeys.get(tKey);
+        if (prevTs !== undefined && Math.abs(ts - prevTs) <= 5 * 24 * 60 * 60 * 1000) {
+          continue;
+        }
+        seenTradeKeys.set(tKey, ts);
+      }
+      out.push(tx);
+    }
+    return out;
+  }, [transactions]);
+
   const filteredTransactions = useMemo(() => {
-    const filtered = transactions.filter((tx) => {
+    const filtered = dedupedTransactions.filter((tx) => {
       if (majorLeagueOnly && !isMajorLeagueMove(tx)) return false;
       if (statusFilter !== 'ALL' && tx.status !== statusFilter) return false;
 
@@ -2610,29 +2647,8 @@ export default function App() {
       return true;
     });
 
-    // Client-side dedupe safety net: collapse duplicate trade cards (e.g. legacy DB rows with shifted dates)
-    const deduped = [];
-    const seenTradeKeys = new Map();
-    for (const tx of filtered) {
-      if (tx.move_type === 'TRADE') {
-        const pairKey = [tx.team_a || tx.to_team || '', tx.team_b || tx.from_team || ''].sort().join(':');
-        const normHl = decodeHtml(tx.headline || '')
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, ' ')
-          .trim();
-        const tKey = `${pairKey}|${normHl}`;
-        const ts = tx.reported_at ? new Date(tx.reported_at).getTime() : 0;
-        const prevTs = seenTradeKeys.get(tKey);
-        if (prevTs !== undefined && Math.abs(ts - prevTs) <= 5 * 24 * 60 * 60 * 1000) {
-          continue;
-        }
-        seenTradeKeys.set(tKey, ts);
-      }
-      deduped.push(tx);
-    }
-
     if (feedSort === 'biggestDeals') {
-      return [...deduped].sort((a, b) => {
+      return [...filtered].sort((a, b) => {
         const valDiff = Number(b.total_value_millions || 0) - Number(a.total_value_millions || 0);
         if (valDiff !== 0) return valDiff;
         const yrDiff = Number(b.contract_years || 0) - Number(a.contract_years || 0);
@@ -2640,8 +2656,8 @@ export default function App() {
         return new Date(b.reported_at || 0).getTime() - new Date(a.reported_at || 0).getTime();
       });
     }
-    return deduped;
-  }, [transactions, majorLeagueOnly, statusFilter, typeFilter, selectedTeams, searchQuery, pinnedOnlyFeed, bigDealsOnly, pinnedPlayerIdSet, feedSort]);
+    return filtered;
+  }, [dedupedTransactions, majorLeagueOnly, statusFilter, typeFilter, selectedTeams, searchQuery, pinnedOnlyFeed, bigDealsOnly, pinnedPlayerIdSet, feedSort]);
 
   const visibleTransactions = useMemo(
     () => filteredTransactions.slice(0, visibleFeedCount),
@@ -2779,7 +2795,7 @@ export default function App() {
     });
 
     const maxDealBySigningKey = new Map();
-    transactions.forEach((tx) => {
+    dedupedTransactions.forEach((tx) => {
       if (tx.status === 'VOIDED' || !isMajorLeagueMove(tx)) return;
       const teamKey = tx.to_team || tx.team_a;
       if (teamKey && totals[teamKey]) {
@@ -2807,16 +2823,16 @@ export default function App() {
         b.totalMoves - a.totalMoves ||
         b.signingsCount - a.signingsCount
     );
-  }, [transactions]);
+  }, [dedupedTransactions]);
 
   const leagueStats = useMemo(() => {
-    const mlbOnlyTx = transactions.filter((t) => t.status !== 'VOIDED' && isMajorLeagueMove(t));
+    const mlbOnlyTx = dedupedTransactions.filter((t) => t.status !== 'VOIDED' && isMajorLeagueMove(t));
     const totalSpent = spendingLeaderboard.reduce((sum, r) => sum + r.totalMillions, 0);
     const totalSignings = mlbOnlyTx.filter((t) => t.move_type === 'SIGNING' || t.move_type === 'EXTENSION').length;
     const totalTrades = mlbOnlyTx.filter((t) => t.move_type === 'TRADE').length;
     const mostActive = [...spendingLeaderboard].sort((a, b) => b.totalMoves - a.totalMoves)[0];
     return { totalMlbMoves: mlbOnlyTx.length, totalSpent, totalSignings, totalTrades, mostActive };
-  }, [transactions, spendingLeaderboard]);
+  }, [dedupedTransactions, spendingLeaderboard]);
 
   const reportedSignedByPlayer = useMemo(() => {
     const byId = new Map();
@@ -3430,7 +3446,7 @@ export default function App() {
                         </button>
                       );
                     })
-                  : transactions
+                  : dedupedTransactions
                       .filter((tx) => tx.status !== 'VOIDED' && (!majorLeagueOnly || isMajorLeagueMove(tx)))
                       .slice(0, 6)
                       .map((tx) => {
@@ -4898,6 +4914,39 @@ export default function App() {
         {activeTab === 'feed' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <div className="lg:col-span-8 xl:col-span-9 space-y-4">
+              {!lockoutBannerDismissed && newsCategoryCounts.lockout > 0 && (
+                <div className="px-3.5 py-2.5 rounded-xl border border-rose-500/25 bg-rose-500/[0.08] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-rose-600 text-white shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                      Lockout Wire
+                    </span>
+                    <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                      MLB transactions are paused during CBA talks ({newsCategoryCounts.lockout} live updates in News).
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewsCategory('lockout');
+                        switchMainTab('news');
+                      }}
+                      className="text-xs font-extrabold text-rose-600 dark:text-rose-400 hover:underline"
+                    >
+                      Read CBA Updates →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLockoutBannerDismissed(true)}
+                      aria-label="Dismiss lockout notice"
+                      className="p-0.5 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="p-3.5 sm:p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5 shadow-sm">
                 {/* Row 1: Single-line Search + Compact Filter Controls */}
                 <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -5345,7 +5394,11 @@ export default function App() {
                 <div className="space-y-6">
                   {groupedTransactions.map((dateGroup) => (
                     <section key={dateGroup.key} className="space-y-3">
-                      <div className="sticky top-[5.5rem] z-20 flex items-center gap-3 py-1.5 bg-[#f4f4f2]/95 dark:bg-[#0a0a0b]/95 backdrop-blur-sm">
+                      <div
+                        className={`sticky z-20 flex items-center gap-3 py-1.5 bg-[#f4f4f2]/95 dark:bg-[#0a0a0b]/95 backdrop-blur-sm ${
+                          teamTheme !== 'DEFAULT' ? 'top-[calc(5.5rem+3px)]' : 'top-[5.5rem]'
+                        }`}
+                      >
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300">
                           <Calendar className="w-3 h-3 text-sky-500" />
                           <span>{dateGroup.label}</span>
@@ -7743,19 +7796,21 @@ export default function App() {
                   h.includes('designated for assignment')
                 );
               };
-              const additions = transactions.filter(
+              const additions = dedupedTransactions.filter(
                 (t) =>
                   t.status !== 'VOIDED' &&
                   (!majorLeagueOnly || isMajorLeagueMove(t)) &&
-                  (t.to_team === hubTeam || t.team_a === hubTeam) &&
+                  (t.to_team === hubTeam ||
+                    t.team_a === hubTeam ||
+                    (t.move_type === 'TRADE' && t.team_b === hubTeam && (t.team_b_receives || []).length > 0)) &&
                   !isDepartureMove(t)
               );
-              const subtractions = transactions.filter(
+              const subtractions = dedupedTransactions.filter(
                 (t) =>
                   t.status !== 'VOIDED' &&
                   (!majorLeagueOnly || isMajorLeagueMove(t)) &&
                   (t.from_team === hubTeam ||
-                    t.team_b === hubTeam ||
+                    (t.move_type === 'TRADE' && t.team_b === hubTeam && (t.team_a_receives || []).length > 0) ||
                     (t.to_team === hubTeam && isDepartureMove(t)))
               );
 
@@ -7870,7 +7925,20 @@ export default function App() {
                           ))}
                         </div>
 
-                        <div className="flex items-center justify-end gap-2">
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setTeamTheme(teamTheme === hubTeam ? 'DEFAULT' : hubTeam)}
+                            title={teamTheme === hubTeam ? 'Reset to Hot Stove Red theme' : `Apply ${info.name} Fan Theme`}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold backdrop-blur-sm border transition ${
+                              teamTheme === hubTeam
+                                ? 'bg-white text-slate-900 border-white shadow-sm'
+                                : 'bg-white/15 hover:bg-white/25 border-white/15 text-white'
+                            }`}
+                          >
+                            {teamTheme === hubTeam ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Palette className="w-3.5 h-3.5" />}
+                            <span>{teamTheme === hubTeam ? 'Active Theme' : 'Use Theme'}</span>
+                          </button>
                           <button
                             type="button"
                             onClick={copyShareUrl}
@@ -7879,9 +7947,9 @@ export default function App() {
                             {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Share2 className="w-3.5 h-3.5" />}
                             <span>{copiedLink ? 'Copied!' : 'Share Club'}</span>
                           </button>
-                          {mlbClubId && (
+                          {MLB_CLUB_URL_SLUGS[hubTeam] && (
                             <a
-                              href={`https://www.mlb.com/team/${mlbClubId}`}
+                              href={`https://www.mlb.com/${MLB_CLUB_URL_SLUGS[hubTeam]}`}
                               target="_blank"
                               rel="noreferrer"
                               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-white/15 hover:bg-white/25 backdrop-blur-sm border border-white/15 transition"
@@ -8962,6 +9030,15 @@ export default function App() {
               Made by Brandon Au
             </p>
             <div className="flex items-center gap-2.5">
+              <a
+                href="/Hot-Stove-Tracker-Windows-Launcher.zip"
+                download="Hot-Stove-Tracker-Windows-Launcher.zip"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300/80 dark:border-slate-700 hover:border-sky-500 hover:text-sky-500 transition"
+                title="Download the Custom Windows Desktop Launcher (.zip)"
+              >
+                <Download className="w-3 h-3 text-sky-500" />
+                <span>Windows Launcher</span>
+              </a>
               {installPromptEvent && (
                 <button
                   type="button"
