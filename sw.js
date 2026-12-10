@@ -1,5 +1,5 @@
-// Hot Stove Tracker — Instant-Sync Service Worker & Notification Click Handler (v4)
-const CACHE_NAME = 'hst-shell-v4';
+// Hot Stove Tracker — Instant-Sync Service Worker & Notification Click Handler (v5)
+const CACHE_NAME = 'hst-shell-v5';
 const SHELL_ASSETS = ['/', '/manifest.json', '/logo.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {

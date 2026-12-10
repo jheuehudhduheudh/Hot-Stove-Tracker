@@ -1391,14 +1391,31 @@ export default function App() {
     }
   });
 
-  // Custom Opening Splash Animation (plays once per fresh app/browser session; skippable anytime)
+  // Custom Opening Splash Animation Preference ('always' | 'app' | 'off')
+  const [introMode, setIntroMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem('hst_intro_mode');
+      if (saved === 'always' || saved === 'app' || saved === 'off') return saved;
+    } catch {}
+    return 'always';
+  });
+
+  // Plays reliably on open (skips only on explicit 'off', 'app' while on regular web tab, or direct deep-links)
   const [introPhase, setIntroPhase] = useState(() => {
     try {
-      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return 'done';
-      if (sessionStorage.getItem('hst_intro_seen') === '1') return 'done';
+      const savedMode = localStorage.getItem('hst_intro_mode') || 'always';
+      if (savedMode === 'off') return 'done';
+      const standalone =
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.navigator.standalone === true;
+      if (savedMode === 'app' && !standalone) return 'done';
+      const urlParams = getInitialUrlParams();
+      if (urlParams.get('player') || urlParams.get('compare') || urlParams.get('game')) {
+        return 'done';
+      }
       return 'playing';
     } catch {
-      return 'done';
+      return 'playing';
     }
   });
   const introTimersRef = useRef([]);
@@ -2143,18 +2160,41 @@ export default function App() {
     pinnedPlayerIdSetRef.current = pinnedPlayerIdSet;
   }, [pinnedPlayerIdSet]);
 
-  // Opening Splash Animation lifecycle (smooth ~1.45s intro, auto-dismisses & clickable to skip)
+  useEffect(() => {
+    try {
+      localStorage.setItem('hst_intro_mode', introMode);
+    } catch {}
+  }, [introMode]);
+
+  // Sync Windows / macOS Taskbar & Dock unread badge when installed as a PWA
+  useEffect(() => {
+    try {
+      if (unreadAlertCount > 0 && typeof navigator.setAppBadge === 'function') {
+        navigator.setAppBadge(unreadAlertCount).catch(() => {});
+      } else if (unreadAlertCount === 0 && typeof navigator.clearAppBadge === 'function') {
+        navigator.clearAppBadge().catch(() => {});
+      }
+    } catch {}
+  }, [unreadAlertCount]);
+
+  // Opening Splash Animation lifecycle (smooth ~1.45s broadcast intro, or crisp ~1.0s fade on reduced-motion)
+  const getIntroDurations = () => {
+    try {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        return { exitMs: 920, doneMs: 1260 };
+      }
+    } catch {}
+    return { exitMs: 1380, doneMs: 1800 };
+  };
+
   const triggerIntroSequence = () => {
     introTimersRef.current.forEach((id) => clearTimeout(id));
     introTimersRef.current = [];
+    setAppDownloadModalOpen(false);
     setIntroPhase('playing');
-    const tExit = setTimeout(() => setIntroPhase('exiting'), 1350);
-    const tDone = setTimeout(() => {
-      setIntroPhase('done');
-      try {
-        sessionStorage.setItem('hst_intro_seen', '1');
-      } catch {}
-    }, 1780);
+    const { exitMs, doneMs } = getIntroDurations();
+    const tExit = setTimeout(() => setIntroPhase('exiting'), exitMs);
+    const tDone = setTimeout(() => setIntroPhase('done'), doneMs);
     introTimersRef.current = [tExit, tDone];
   };
 
@@ -2162,20 +2202,13 @@ export default function App() {
     introTimersRef.current.forEach((id) => clearTimeout(id));
     introTimersRef.current = [];
     setIntroPhase('done');
-    try {
-      sessionStorage.setItem('hst_intro_seen', '1');
-    } catch {}
   };
 
   useEffect(() => {
     if (introPhase !== 'playing') return undefined;
-    const tExit = setTimeout(() => setIntroPhase('exiting'), 1350);
-    const tDone = setTimeout(() => {
-      setIntroPhase('done');
-      try {
-        sessionStorage.setItem('hst_intro_seen', '1');
-      } catch {}
-    }, 1780);
+    const { exitMs, doneMs } = getIntroDurations();
+    const tExit = setTimeout(() => setIntroPhase('exiting'), exitMs);
+    const tDone = setTimeout(() => setIntroPhase('done'), doneMs);
     introTimersRef.current = [tExit, tDone];
     return () => {
       clearTimeout(tExit);
@@ -9545,23 +9578,19 @@ export default function App() {
               Made by Brandon Au
             </p>
             <div className="flex items-center gap-2.5">
-              {!isStandaloneApp && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (installPromptEvent) {
-                      handleInstallDesktopApp();
-                    } else {
-                      setAppDownloadModalOpen(true);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-extrabold bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30 hover:bg-sky-500/25 transition"
-                  title="Install Hot Stove Tracker as a standalone Desktop / Mobile App"
-                >
-                  <Download className="w-3 h-3" />
-                  <span>Install App</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setAppDownloadModalOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-extrabold bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30 hover:bg-sky-500/25 transition"
+                title={
+                  isStandaloneApp
+                    ? 'Desktop App settings, link handling & intro animation'
+                    : 'Install Hot Stove Tracker as a standalone Desktop / Mobile App'
+                }
+              >
+                <Download className="w-3 h-3" />
+                <span>{isStandaloneApp ? 'App Settings' : 'Install App'}</span>
+              </button>
               <button
                 type="button"
                 onClick={triggerIntroSequence}
@@ -10578,53 +10607,126 @@ export default function App() {
               <div className="flex items-center gap-2.5">
                 <BrandLogo className="w-7 h-7" />
                 <div>
-                  <h3 className="text-sm font-extrabold leading-tight">Install Hot Stove Tracker</h3>
-                  <p className="text-[11px] text-slate-400">Standalone Desktop &amp; Mobile App • Auto-Updates</p>
+                  <h3 className="text-sm font-extrabold leading-tight">
+                    {isStandaloneApp ? 'Desktop App Settings' : 'Install Hot Stove Tracker'}
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    {isStandaloneApp
+                      ? 'Running in Standalone App Mode • Auto-Synced'
+                      : 'Standalone Desktop & Mobile App • Auto-Updates'}
+                  </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setAppDownloadModalOpen(false)}
-                aria-label="Close install dialog"
+                aria-label="Close app settings dialog"
                 className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-4 space-y-3">
-              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Install Hot Stove Tracker directly from your browser for a dedicated Desktop &amp; Taskbar icon, opening animation, live notifications, and automatic updates—no downloads or security popups.
-              </p>
+            <div className="p-4 space-y-3.5 max-h-[80vh] overflow-y-auto">
+              {/* Section 1: Opening Animation Mode (Always / App Only / Off) */}
+              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-extrabold">Opening Stadium Animation</div>
+                    <p className="text-[10px] text-slate-400">
+                      Choose when the broadcast splash plays on open
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={triggerIntroSequence}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-extrabold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-sky-500 hover:text-sky-500 transition shrink-0"
+                  >
+                    <Play className="w-2.5 h-2.5 fill-current" />
+                    <span>Preview</span>
+                  </button>
+                </div>
 
-              {installPromptEvent ? (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await handleInstallDesktopApp();
-                    setAppDownloadModalOpen(false);
-                  }}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-extrabold bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Install Now (1 Click)</span>
-                </button>
-              ) : (
-                <div className="space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
-                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
-                    <div className="font-extrabold text-slate-800 dark:text-slate-100">Windows (Edge / Chrome)</div>
-                    <p>
-                      Click the <strong>Install App</strong> icon on the right side of the address bar, or open the browser menu (<strong>⋯</strong>) → <strong>Apps → Install this site as an app</strong>.
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
-                    <div className="font-extrabold text-slate-800 dark:text-slate-100">iPhone / iPad (Safari)</div>
-                    <p>
-                      Tap the <strong>Share</strong> button at the bottom of Safari → <strong>Add to Home Screen</strong>.
-                    </p>
-                  </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { id: 'always', label: 'Always' },
+                    { id: 'app', label: 'App Only' },
+                    { id: 'off', label: 'Off' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setIntroMode(opt.id)}
+                      className={`py-1.5 rounded-lg text-[11px] font-bold border transition ${
+                        introMode === opt.id
+                          ? 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-400'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-slate-400'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Section 2: Install App (only when browsing in regular web tab) */}
+              {!isStandaloneApp && (
+                <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 space-y-2.5">
+                  <div className="text-xs font-extrabold">Install as Desktop or Mobile App</div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    Adds a dedicated Desktop &amp; Taskbar icon, unread badge counter, and live notifications—auto-updating with every web update.
+                  </p>
+
+                  {installPromptEvent ? (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await handleInstallDesktopApp();
+                        setAppDownloadModalOpen(false);
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-extrabold bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Install Now (1 Click)</span>
+                    </button>
+                  ) : (
+                    <div className="space-y-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                      <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                        <strong>Windows (Edge / Chrome):</strong> Click the <strong>Install App</strong> icon on the right side of your address bar, or open menu (<strong>⋯</strong>) → <strong>Apps → Install this site as an app</strong>.
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                        <strong>iPhone / iPad (Safari):</strong> Tap <strong>Share</strong> → <strong>Add to Home Screen</strong>.
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
+
+              {/* Section 3: Open Links in Browser vs. App Control */}
+              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold">Web vs. App Link Behavior</span>
+                  <button
+                    type="button"
+                    onClick={copyShareUrl}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-sky-500 hover:text-sky-500 transition shrink-0"
+                  >
+                    {copiedLink ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedLink ? 'Copied URL' : 'Copy Web URL'}</span>
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Want clicked links to stay in a browser tab instead of jumping straight into the installed app? Turn off automatic link handling once in your browser:
+                </p>
+                <div className="space-y-1 text-[10.5px] text-slate-600 dark:text-slate-300">
+                  <div>
+                    <strong>Edge:</strong> Visit <code className="px-1 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 font-stat text-[10px]">edge://apps</code> → <strong>Details</strong> → turn off <strong>Link handling</strong>.
+                  </div>
+                  <div>
+                    <strong>Chrome:</strong> Open app menu (<strong>⋮</strong>) → <strong>App info → App settings</strong> → turn off <strong>Open supported links</strong>.
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>

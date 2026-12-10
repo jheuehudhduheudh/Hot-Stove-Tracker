@@ -40,8 +40,23 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        try {
+          var isLight = localStorage.getItem('hst_theme') === 'light';
+          var root = document.documentElement;
+          if (isLight) {
+            root.classList.remove('dark');
+            root.style.backgroundColor = '#f4f4f2';
+          } else {
+            root.classList.add('dark');
+            root.style.backgroundColor = '#0a0a0b';
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="antialiased selection:bg-red-500/25 selection:text-red-200">
+  <body class="antialiased bg-[#f4f4f2] dark:bg-[#0a0a0b] selection:bg-red-500/25 selection:text-red-200">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
     <script>

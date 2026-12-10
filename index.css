@@ -530,14 +530,27 @@
   animation: hst-toast-slide-in 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes hst-intro-gentle-fade {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hst-intro-logo,
+  .hst-intro-title,
+  .hst-intro-sub {
+    animation: hst-intro-gentle-fade 0.35s ease-out both !important;
+  }
   .hst-intro-ring-1,
   .hst-intro-ring-2,
-  .hst-intro-diamond,
-  .hst-intro-title,
-  .hst-intro-sub,
+  .hst-intro-diamond {
+    display: none !important;
+  }
   .hst-intro-bar {
-    animation: none !important;
+    animation: hst-intro-sweep 0.9s ease-out both !important;
   }
 }
