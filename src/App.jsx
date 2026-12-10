@@ -186,7 +186,7 @@ function isMajorLeagueMove(tx) {
   if (!tx) return false;
   if (tx.is_major_league === false) return false;
   const h = decodeHtml(tx.headline || '');
-  if (/\b(minor league|minor-league|minor league phase|dominican summer league|arizona complex league|florida complex league|dsl|acl|fcl)\b/i.test(h)) {
+  if (/\b(minor league|minor-league|minor league phase|aaa\s+phase|aa\s+phase|double-a\s+phase|triple-a\s+phase|rule\s+5\s+draft,?\s+(?:aaa|aa|minor)|dominican summer league|arizona complex league|florida complex league|dsl|acl|fcl)\b/i.test(h)) {
     return false;
   }
   if (tx.move_type === 'TRADE') {
@@ -1365,6 +1365,7 @@ export default function App() {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const exportMenuRef = useRef(null);
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
+  const [installPromptEvent, setInstallPromptEvent] = useState(null);
 
   // MLB News Tab state
   const [newsArticles, setNewsArticles] = useState([]);
@@ -2017,6 +2018,34 @@ export default function App() {
     fetchNews(false, true);
   }, []);
 
+  // Capture native Windows/Desktop PWA install prompt when supported by Edge/Chrome
+  useEffect(() => {
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setInstallPromptEvent(e);
+    };
+    const onInstalled = () => setInstallPromptEvent(null);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const handleInstallDesktopApp = async () => {
+    if (!installPromptEvent) return;
+    try {
+      installPromptEvent.prompt();
+      const choice = await installPromptEvent.userChoice;
+      if (choice?.outcome === 'accepted') {
+        setInstallPromptEvent(null);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   // Open direct-linked ?player= or ?game= on first load
   useEffect(() => {
     const params = getInitialUrlParams();
@@ -2581,8 +2610,29 @@ export default function App() {
       return true;
     });
 
+    // Client-side dedupe safety net: collapse duplicate trade cards (e.g. legacy DB rows with shifted dates)
+    const deduped = [];
+    const seenTradeKeys = new Map();
+    for (const tx of filtered) {
+      if (tx.move_type === 'TRADE') {
+        const pairKey = [tx.team_a || tx.to_team || '', tx.team_b || tx.from_team || ''].sort().join(':');
+        const normHl = decodeHtml(tx.headline || '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, ' ')
+          .trim();
+        const tKey = `${pairKey}|${normHl}`;
+        const ts = tx.reported_at ? new Date(tx.reported_at).getTime() : 0;
+        const prevTs = seenTradeKeys.get(tKey);
+        if (prevTs !== undefined && Math.abs(ts - prevTs) <= 5 * 24 * 60 * 60 * 1000) {
+          continue;
+        }
+        seenTradeKeys.set(tKey, ts);
+      }
+      deduped.push(tx);
+    }
+
     if (feedSort === 'biggestDeals') {
-      return [...filtered].sort((a, b) => {
+      return [...deduped].sort((a, b) => {
         const valDiff = Number(b.total_value_millions || 0) - Number(a.total_value_millions || 0);
         if (valDiff !== 0) return valDiff;
         const yrDiff = Number(b.contract_years || 0) - Number(a.contract_years || 0);
@@ -2590,7 +2640,7 @@ export default function App() {
         return new Date(b.reported_at || 0).getTime() - new Date(a.reported_at || 0).getTime();
       });
     }
-    return filtered;
+    return deduped;
   }, [transactions, majorLeagueOnly, statusFilter, typeFilter, selectedTeams, searchQuery, pinnedOnlyFeed, bigDealsOnly, pinnedPlayerIdSet, feedSort]);
 
   const visibleTransactions = useMemo(
@@ -4956,26 +5006,46 @@ export default function App() {
                           ))}
                         </div>
 
-                        <div className="grid grid-cols-6 gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
-                          {MLB_TEAMS.map((t) => {
-                            const active = selectedTeams.includes(t.abbr);
-                            return (
-                              <button
-                                key={t.abbr}
-                                type="button"
-                                onClick={() => toggleTeam(t.abbr)}
-                                title={t.name}
-                                className={`py-1.5 rounded-md text-xs font-extrabold transition ${
-                                  active
-                                    ? 'ring-2 ring-sky-400 scale-[1.03]'
-                                    : 'bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                                }`}
-                                style={active ? getTeamBadgeStyle(t.color) : undefined}
-                              >
-                                {t.abbr}
-                              </button>
-                            );
-                          })}
+                        <div className="max-h-[300px] overflow-y-auto pr-0.5 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                          {DIVISIONS.map((div) => (
+                            <div key={div} className="space-y-1">
+                              <div className="px-0.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                                {div}
+                              </div>
+                              <div className="grid grid-cols-5 gap-1.5">
+                                {MLB_TEAMS.filter((t) => t.division === div)
+                                  .sort((a, b) => a.short.localeCompare(b.short))
+                                  .map((t) => {
+                                    const active = selectedTeams.includes(t.abbr);
+                                    return (
+                                      <button
+                                        key={t.abbr}
+                                        type="button"
+                                        onClick={() => toggleTeam(t.abbr)}
+                                        title={t.name}
+                                        style={
+                                          active
+                                            ? { borderColor: t.color, backgroundColor: `${t.color}30` }
+                                            : undefined
+                                        }
+                                        className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-lg border transition ${
+                                          active
+                                            ? 'ring-1 ring-sky-400 scale-[1.03] shadow-sm'
+                                            : 'border-slate-200/60 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-950/70 text-slate-600 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-600'
+                                        }`}
+                                      >
+                                        <span className="w-5 h-5 rounded bg-slate-900 border border-white/10 flex items-center justify-center p-0.5">
+                                          <TeamLogo abbr={t.abbr} size="xs" className="!w-4 !h-4" />
+                                        </span>
+                                        <span className="font-stat text-[10px] font-extrabold leading-tight">
+                                          {t.abbr}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                              </div>
+                            </div>
+                          ))}
                         </div>
 
                         <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
@@ -5477,19 +5547,31 @@ export default function App() {
                                     >
                                       <div className="flex items-center gap-2 mb-2">
                                         <button
+                                          type="button"
                                           onClick={() => openTeamHub(tInfo.abbr)}
-                                          className="px-2 py-0.5 rounded text-xs font-black hover:opacity-85 transition shadow-sm"
+                                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-black hover:opacity-85 transition shadow-sm"
                                           style={getTeamBadgeStyle(tInfo.color)}
                                           title={`Open ${tInfo.name} Team Hub`}
                                         >
-                                          {tInfo.abbr}
+                                          <TeamLogo abbr={tInfo.abbr} size="xs" className="!w-3.5 !h-3.5" />
+                                          <span>{tInfo.abbr}</span>
                                         </button>
                                         <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
                                           {tInfo.short} Receive
                                         </span>
                                       </div>
                                       <div className="space-y-2">
-                                        {side.list.map((p, i) => {
+                                        {(() => {
+                                          const seenLegKeys = new Set();
+                                          return (side.list || []).filter((p) => {
+                                            const k = p?.playerId
+                                              ? `id:${p.playerId}`
+                                              : `n:${String(p?.playerName || '').toLowerCase().trim()}`;
+                                            if (seenLegKeys.has(k)) return false;
+                                            seenLegKeys.add(k);
+                                            return true;
+                                          });
+                                        })().map((p, i) => {
                                           const isNonPlayerAsset =
                                             !p.playerId ||
                                             /\b(cash|ptbnl|player to be named|future considerations|international bonus|draft pick|considerations)\b/i.test(
@@ -5608,11 +5690,12 @@ export default function App() {
                                         e.stopPropagation();
                                         openTeamHub(destTeam.abbr);
                                       }}
-                                      className="px-2 py-0.5 rounded text-[11px] font-black shrink-0 hover:opacity-85 transition shadow-sm"
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-black shrink-0 hover:opacity-85 transition shadow-sm"
                                       style={getTeamBadgeStyle(destTeam.color)}
                                       title={`View ${destTeam.name} Hub`}
                                     >
-                                      {destTeam.abbr}
+                                      <TeamLogo abbr={destTeam.abbr} size="xs" className="!w-3.5 !h-3.5" />
+                                      <span>{destTeam.abbr}</span>
                                     </button>
                                     {isReportedArticleCard ? (
                                       <a
@@ -8824,11 +8907,8 @@ export default function App() {
                               <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-3">
                                   <span className="w-6 text-xs font-black text-slate-400">#{idx + 1}</span>
-                                  <span
-                                    className="w-10 text-center py-0.5 rounded text-xs font-black shadow-sm"
-                                    style={getTeamBadgeStyle(row.team.color)}
-                                  >
-                                    {row.team.abbr}
+                                  <span className="w-7 h-7 rounded-md bg-slate-900 border border-white/10 flex items-center justify-center p-0.5 shrink-0 shadow-sm">
+                                    <TeamLogo abbr={row.team.abbr} size="xs" className="!w-5 !h-5" />
                                   </span>
                                   <span className="font-bold text-sm">{row.team.name}</span>
                                 </div>
@@ -8882,6 +8962,17 @@ export default function App() {
               Made by Brandon Au
             </p>
             <div className="flex items-center gap-2.5">
+              {installPromptEvent && (
+                <button
+                  type="button"
+                  onClick={handleInstallDesktopApp}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30 hover:bg-sky-500/25 transition"
+                  title="Install Hot Stove Tracker as a standalone Windows/Desktop App"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>Install App</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShortcutsModalOpen(true)}
@@ -9821,18 +9912,27 @@ export default function App() {
             <div className="grid grid-cols-5 gap-1.5 mb-4">
               {MLB_TEAMS.map((t) => {
                 const isSaved = savedMyTeams.includes(t.abbr);
+                const isSelected = selectedTeams.includes(t.abbr);
                 return (
                   <button
                     key={t.abbr}
                     type="button"
                     onClick={() => toggleTeam(t.abbr)}
-                    className={`relative py-2 rounded-lg text-xs font-bold border ${
-                      selectedTeams.includes(t.abbr)
-                        ? 'bg-sky-600 text-white border-sky-600'
-                        : 'border-slate-200 dark:border-slate-800'
+                    style={
+                      isSelected
+                        ? { borderColor: t.color, backgroundColor: `${t.color}30` }
+                        : undefined
+                    }
+                    className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg text-[10px] font-extrabold border transition ${
+                      isSelected
+                        ? 'ring-1 ring-sky-400'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950'
                     }`}
                   >
-                    {t.abbr}
+                    <span className="w-5 h-5 rounded bg-slate-900 border border-white/10 flex items-center justify-center p-0.5">
+                      <TeamLogo abbr={t.abbr} size="xs" className="!w-4 !h-4" />
+                    </span>
+                    <span className="font-stat">{t.abbr}</span>
                     {isSaved && (
                       <span
                         aria-hidden="true"
