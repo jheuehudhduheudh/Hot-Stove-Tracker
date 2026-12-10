@@ -1,5 +1,5 @@
-// Hot Stove Tracker — Instant-Sync Network-First Service Worker (v3)
-const CACHE_NAME = 'hst-shell-v3';
+// Hot Stove Tracker — Instant-Sync Service Worker & Notification Click Handler (v4)
+const CACHE_NAME = 'hst-shell-v4';
 const SHELL_ASSETS = ['/', '/manifest.json', '/logo.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -23,13 +23,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // Never intercept API calls, downloads, or external origins
-  if (
-    url.origin !== self.location.origin ||
-    url.pathname.startsWith('/api/') ||
-    url.pathname.endsWith('.cmd') ||
-    url.pathname.endsWith('.zip')
-  ) {
+  // Never intercept live API calls or cross-origin requests
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
     return;
   }
 
@@ -46,5 +41,32 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(() => caches.match(req).then((cached) => cached || caches.match('/')))
+  );
+});
+
+// Focus the installed PWA / tab (or open it) when a user clicks a desktop notification
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification && event.notification.data && event.notification.data.url) || '/';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      const isExternal = /^https?:\/\//i.test(targetUrl) && !targetUrl.startsWith(self.location.origin);
+      if (isExternal) {
+        return self.clients.openWindow(targetUrl);
+      }
+      for (const client of clientList) {
+        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+          if (targetUrl && targetUrl !== '/' && 'navigate' in client) {
+            return client.navigate(targetUrl).then((navClient) => (navClient ? navClient.focus() : client.focus()));
+          }
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
   );
 });
