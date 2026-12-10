@@ -1,0 +1,6 @@
+{
+  "version": "2.0.0",
+  "releasedAt": "2026-12-09",
+  "downloadUrl": "https://hot-stove-tracker.vercel.app/Hot-Stove-Tracker-Setup.cmd",
+  "notes": "One-file Windows installer & launcher \u2014 zero unzipping, automatic Desktop & Start Menu icons, and live auto-sync with your web app."
+}
