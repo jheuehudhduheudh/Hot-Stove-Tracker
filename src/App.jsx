@@ -3136,7 +3136,9 @@ export default function App() {
 
   const formatMinutesAgo = (iso) => {
     if (!iso) return 'Never synced';
-    const mins = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+    const ts = new Date(iso).getTime();
+    if (!Number.isFinite(ts)) return 'Recently';
+    const mins = Math.max(0, Math.floor((Date.now() - ts) / 60000));
     if (mins === 0) return 'Just now';
     if (mins < 60) return `${mins}m ago`;
     const hrs = Math.floor(mins / 60);
@@ -3144,8 +3146,10 @@ export default function App() {
   };
 
   const isStaleRumor = (tx) => {
-    if (tx.status !== 'REPORTED') return false;
-    const ageDays = (Date.now() - new Date(tx.reported_at).getTime()) / (1000 * 60 * 60 * 24);
+    if (tx?.status !== 'REPORTED') return false;
+    const ts = new Date(tx.reported_at).getTime();
+    if (!Number.isFinite(ts)) return false;
+    const ageDays = (Date.now() - ts) / (1000 * 60 * 60 * 24);
     return ageDays > 14;
   };
 
@@ -4669,7 +4673,7 @@ export default function App() {
                                   {savant.year} MLB Percentile Rankings
                                 </div>
                                 <div className="space-y-2">
-                                  {savant.percentiles.map((m) => (
+                                  {(savant?.percentiles || []).map((m) => (
                                     <div key={m.key} className="flex items-center gap-3">
                                       <span className="w-28 text-xs font-bold text-slate-600 dark:text-slate-300 truncate">
                                         {m.label}
@@ -5504,14 +5508,42 @@ export default function App() {
                   </button>
                 </div>
               ) : filteredTransactions.length === 0 ? (
-                <div className="text-center py-16 rounded-lg border border-dashed border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-900">
-                  <p className="font-semibold text-slate-500">No transactions match your current filters.</p>
-                  <button
-                    onClick={resetAllFeedFilters}
-                    className="mt-2 text-xs font-bold text-sky-500 hover:underline"
-                  >
-                    Reset all filters
-                  </button>
+                <div className="text-center py-16 px-4 rounded-lg border border-dashed border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5">
+                  <p className="font-semibold text-slate-600 dark:text-slate-300">
+                    {pinnedOnlyFeed && pinnedPlayers.length > 0
+                      ? `No recent feed moves for your pinned player${pinnedPlayers.length === 1 ? '' : 's'} (${pinnedPlayers
+                          .slice(0, 4)
+                          .map((p) => p.fullName)
+                          .join(', ')}${pinnedPlayers.length > 4 ? ` +${pinnedPlayers.length - 4} more` : ''}).`
+                      : 'No transactions match your current filters.'}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={resetAllFeedFilters}
+                      className="px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white transition"
+                    >
+                      Reset all filters
+                    </button>
+                    {pinnedOnlyFeed && pinnedPlayers.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={openProfileView}
+                          className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-200 dark:border-slate-700 hover:border-sky-500 transition"
+                        >
+                          View Pinned ({pinnedPlayers.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={clearAllPinnedPlayers}
+                          className="px-3 py-1.5 rounded-lg text-xs font-bold border border-rose-500/35 text-rose-500 hover:bg-rose-500/10 transition"
+                        >
+                          Clear Pinned Players
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-6">
@@ -7616,7 +7648,7 @@ export default function App() {
                 );
               })() : (
                 <div className={`grid grid-cols-1 ${standingsView === 'wildCard' ? 'lg:grid-cols-2' : 'lg:grid-cols-2 xl:grid-cols-3'} gap-4`}>
-                  {(standingsView === 'wildCard' ? standingsData.wildCard : standingsData.divisions).map((group, idx) => (
+                  {((standingsView === 'wildCard' ? standingsData?.wildCard : standingsData?.divisions) || []).map((group, idx) => (
                     <div
                       key={idx}
                       className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm"
@@ -8310,7 +8342,7 @@ export default function App() {
                     ) : !hubRoster ? (
                       <div className="text-center py-8 text-xs text-slate-400">Roster data unavailable right now.</div>
                     ) : hubRosterView === 'il' ? (
-                      hubRoster.injuredList.filter(matchesRosterSearch).length === 0 ? (
+                      (hubRoster.injuredList || []).filter(matchesRosterSearch).length === 0 ? (
                         <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950 text-xs text-slate-500 text-center">
                           {rosterQuery
                             ? `No Injured List players match "${hubRosterSearch}".`
@@ -8318,7 +8350,7 @@ export default function App() {
                         </div>
                       ) : (
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                          {hubRoster.injuredList.filter(matchesRosterSearch).map((p) => (
+                          {(hubRoster.injuredList || []).filter(matchesRosterSearch).map((p) => (
                             <button
                               key={p.playerId}
                               type="button"
@@ -8392,7 +8424,7 @@ export default function App() {
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5">
-                        {hubRoster.activePlayers.filter(matchesRosterSearch).map((p) => (
+                        {(hubRoster.activePlayers || []).filter(matchesRosterSearch).map((p) => (
                           <button
                             key={p.playerId}
                             type="button"
