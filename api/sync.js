@@ -53,7 +53,7 @@ const IGNORED_TYPE_CODES = new Set(['NUM', 'ASG']);
 
 // Explicit minor-league text markers
 const EXPLICIT_MILB_RE =
-  /\b(minor league|minor-league|minor league phase|dominican summer league|arizona complex league|florida complex league|dsl|acl|fcl)\b/i;
+  /\b(minor league|minor-league|minor league phase|aaa\s+phase|aa\s+phase|double-a\s+phase|triple-a\s+phase|rule\s+5\s+draft,?\s+(?:aaa|aa|minor)|dominican summer league|arizona complex league|florida complex league|dsl|acl|fcl)\b/i;
 
 // Explicit MLB 40-man / active roster transactions (always Major League unless EXPLICIT_MILB_RE matches)
 const MLB_ROSTER_ACTION_RE =
@@ -1801,6 +1801,73 @@ export default async function handler(req, res) {
           .update({ status: 'VOIDED', updated_at: nowIso })
           .in('id', voidedIds);
         voidedCount = voidedIds.length;
+      }
+    }
+
+    // Auto-clean duplicate TRADE rows in Supabase (e.g. older trade rows with shifted dates or legacy external_ids)
+    // and demote any previously saved Rule 5 Draft AAA/Minor Phase rows to is_major_league: false
+    {
+      const { data: recentDbTrades } = await supabase
+        .from('transactions')
+        .select('id, external_id, headline, team_a, team_b, team_a_receives, team_b_receives, reported_at, updated_at')
+        .eq('move_type', 'TRADE')
+        .order('updated_at', { ascending: false })
+        .limit(400);
+
+      const seenTradeBuckets = new Map();
+      const dupTradeIds = [];
+
+      const tradeScore = (row) => {
+        const aLegs = Array.isArray(row.team_a_receives) ? row.team_a_receives : [];
+        const bLegs = Array.isArray(row.team_b_receives) ? row.team_b_receives : [];
+        const totalLegs = aLegs.length + bLegs.length;
+        const uniqA = new Set(aLegs.map((p) => (p?.playerId ? `id:${p.playerId}` : `n:${String(p?.playerName || '').toLowerCase()}`))).size;
+        const uniqB = new Set(bLegs.map((p) => (p?.playerId ? `id:${p.playerId}` : `n:${String(p?.playerName || '').toLowerCase()}`))).size;
+        const hasInternalDup = uniqA < aLegs.length || uniqB < bLegs.length;
+        const hasSpecificPos = [...aLegs, ...bLegs].some((p) => p?.position && p.position !== 'MLB' && p.position !== 'Asset');
+        const updTs = row.updated_at ? new Date(row.updated_at).getTime() : 0;
+        return (hasInternalDup ? -1000 : 0) + (hasSpecificPos ? 50 : 0) + (totalLegs > 0 ? 10 : 0) + updTs / 1e13;
+      };
+
+      for (const tr of recentDbTrades || []) {
+        const normHeadline = decodeHtml(tr.headline || '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, ' ')
+          .trim();
+        const pairKey = [tr.team_a || '', tr.team_b || ''].sort().join(':');
+        const ts = tr.reported_at ? new Date(tr.reported_at).getTime() : 0;
+        const bucketKey = `${pairKey}|${normHeadline}`;
+
+        const prev = seenTradeBuckets.get(bucketKey);
+        if (!prev) {
+          seenTradeBuckets.set(bucketKey, { row: tr, ts, score: tradeScore(tr) });
+        } else if (Math.abs(ts - prev.ts) <= 5 * 24 * 60 * 60 * 1000) {
+          const curScore = tradeScore(tr);
+          if (curScore > prev.score) {
+            dupTradeIds.push(prev.row.id);
+            seenTradeBuckets.set(bucketKey, { row: tr, ts, score: curScore });
+          } else {
+            dupTradeIds.push(tr.id);
+          }
+        }
+      }
+
+      if (dupTradeIds.length > 0) {
+        await supabase.from('transactions').delete().in('id', dupTradeIds);
+      }
+
+      // Demote any existing Rule 5 Draft AAA/AA Phase rows to MiLB
+      const { data: aaaRule5Rows } = await supabase
+        .from('transactions')
+        .select('id, headline')
+        .eq('is_major_league', true)
+        .ilike('headline', '%AAA Phase%')
+        .limit(200);
+      if (Array.isArray(aaaRule5Rows) && aaaRule5Rows.length > 0) {
+        await supabase
+          .from('transactions')
+          .update({ is_major_league: false, updated_at: nowIso })
+          .in('id', aaaRule5Rows.map((r) => r.id));
       }
     }
 
