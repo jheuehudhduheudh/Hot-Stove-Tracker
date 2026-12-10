@@ -1431,6 +1431,7 @@ export default function App() {
   });
   const [games, setGames] = useState([]);
   const [loadingScores, setLoadingScores] = useState(false);
+  const [refreshingScores, setRefreshingScores] = useState(false);
   const [standingsSeason, setStandingsSeason] = useState(String(LATEST_MLB_SEASON));
   const [standingsView, setStandingsView] = useState('divisions');
   const [standingsData, setStandingsData] = useState({ divisions: [], wildCard: [] });
@@ -1711,7 +1712,9 @@ export default function App() {
       setRefreshingBoxScore(true);
     }
     try {
-      const res = await fetch(`/api/season?type=boxscore&gamePk=${gamePk}`);
+      const res = await fetch(`/api/season?type=boxscore&gamePk=${gamePk}`, {
+        cache: 'no-store',
+      });
       if (res.ok && boxScoreReqIdRef.current === reqId) {
         const data = await res.json();
         setBoxScore(data);
@@ -1929,8 +1932,11 @@ export default function App() {
   const fetchScores = async (dateParam = scoreDate, silent = false) => {
     const reqId = ++scoresReqIdRef.current;
     if (!silent) setLoadingScores(true);
+    else setRefreshingScores(true);
     try {
-      const res = await fetch(`/api/season?type=scores&date=${encodeURIComponent(dateParam)}`);
+      const res = await fetch(`/api/season?type=scores&date=${encodeURIComponent(dateParam)}`, {
+        cache: 'no-store',
+      });
       if (res.ok && scoresReqIdRef.current === reqId) {
         const data = await res.json();
         setGames(Array.isArray(data?.games) ? data.games : []);
@@ -1938,7 +1944,10 @@ export default function App() {
     } catch {
       if (!silent && scoresReqIdRef.current === reqId) setGames([]);
     } finally {
-      if (!silent && scoresReqIdRef.current === reqId) setLoadingScores(false);
+      if (scoresReqIdRef.current === reqId) {
+        if (!silent) setLoadingScores(false);
+        setRefreshingScores(false);
+      }
     }
   };
 
@@ -2053,6 +2062,7 @@ export default function App() {
   useEffect(() => {
     fetchTransactions(true);
     fetchNews(false, true);
+    fetchScores(scoreDate, true);
   }, []);
 
   // Capture native Windows/Desktop PWA install prompt when supported by Edge/Chrome
@@ -2424,23 +2434,62 @@ export default function App() {
     };
   }, [lastSyncedAt, syncing]);
 
-  // Smart 30-second Live Auto-Polling for Scoreboard (only runs if at least 1 game is Live)
+  // Smart Live Auto-Polling for Scoreboard + Top Ticker (handles Live games AND Preview games approaching first pitch)
   const hasLiveGames = useMemo(() => games.some((g) => g.abstractState === 'Live'), [games]);
-  useEffect(() => {
-    if (activeTab !== 'scoresStandings' || !hasLiveGames) return;
-    const id = setInterval(() => {
-      fetchScores(scoreDate, true);
-    }, 30000);
-    return () => clearInterval(id);
-  }, [activeTab, hasLiveGames, scoreDate]);
+  const hasUpcomingTodayGames = useMemo(() => {
+    if (scoreDate !== getLocalDateStr()) return false;
+    return games.some((g) => g.abstractState === 'Preview');
+  }, [games, scoreDate]);
 
-  // Smart 30-second Live Auto-Polling for Open Box Score Modal (only while game is Live)
   useEffect(() => {
-    if (!selectedGamePk || boxScore?.abstractState !== 'Live') return;
+    const shouldPollLive = hasLiveGames;
+    const shouldPollUpcoming = activeTab === 'scoresStandings' && hasUpcomingTodayGames;
+    if (!shouldPollLive && !shouldPollUpcoming) return undefined;
+
+    const intervalMs = shouldPollLive ? (activeTab === 'scoresStandings' ? 30000 : 60000) : 60000;
     const id = setInterval(() => {
-      openBoxScore(selectedGamePk, { silent: true });
-    }, 30000);
-    return () => clearInterval(id);
+      if (document.visibilityState === 'visible') {
+        fetchScores(scoreDate, true);
+      }
+    }, intervalMs);
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        fetchScores(scoreDate, true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [activeTab, hasLiveGames, hasUpcomingTodayGames, scoreDate]);
+
+  // Smart Live Auto-Polling for Open Box Score Modal (25s while Live, 60s while Preview so it flips to Live automatically)
+  useEffect(() => {
+    if (!selectedGamePk) return undefined;
+    const isLiveBox = boxScore?.abstractState === 'Live';
+    const isPreviewBox = boxScore?.abstractState === 'Preview';
+    if (!isLiveBox && !isPreviewBox) return undefined;
+
+    const id = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        openBoxScore(selectedGamePk, { silent: true });
+      }
+    }, isLiveBox ? 25000 : 60000);
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        openBoxScore(selectedGamePk, { silent: true });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [selectedGamePk, boxScore?.abstractState]);
 
   useEffect(() => {
@@ -3508,7 +3557,15 @@ export default function App() {
                           <TeamLogo abbr={hm.abbr} size="xs" variant={darkMode ? 'dark' : 'light'} className="!w-3.5 !h-3.5" />
                           <span className="font-bold">{hm.abbr}</span>
                           <span className="text-slate-500">{g.home?.score ?? ''}</span>
-                          <span className="text-[9px] text-slate-400 uppercase">{g.status}</span>
+                          <span
+                            className={`text-[9px] uppercase font-bold ${
+                              g.abstractState === 'Live' ? 'text-rose-500' : 'text-slate-400'
+                            }`}
+                          >
+                            {g.abstractState === 'Live' && g.inning
+                              ? `${g.inningHalf || ''} ${g.inning}`.trim()
+                              : g.status}
+                          </span>
                         </button>
                       );
                     })
@@ -7198,10 +7255,25 @@ export default function App() {
                     <ChevronRight className="w-4 h-4" />
                   </button>
                   <button
-                    onClick={() => setScoreDate(getLocalDateStr())}
-                    className="px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-600 text-white hover:bg-sky-500"
+                    type="button"
+                    onClick={() => {
+                      const today = getLocalDateStr();
+                      if (scoreDate === today) fetchScores(today, true);
+                      else setScoreDate(today);
+                    }}
+                    className="px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-600 text-white hover:bg-sky-500 transition"
                   >
                     Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fetchScores(scoreDate, true)}
+                    disabled={loadingScores || refreshingScores}
+                    title="Refresh MLB scores now"
+                    aria-label="Refresh MLB scores"
+                    className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 hover:border-sky-500 disabled:opacity-50 transition"
+                  >
+                    <RefreshCw className={`w-4 h-4 text-sky-500 ${refreshingScores ? 'animate-spin' : ''}`} />
                   </button>
                 </div>
               </div>
@@ -9544,12 +9616,13 @@ export default function App() {
                   Box score data is not available for this game yet.
                 </div>
               ) : (() => {
-                const awayInfo = getTeamInfo(boxScore.away.abbr);
-                const homeInfo = getTeamInfo(boxScore.home.abbr);
-                const ls = boxScore.linescore;
-                const activeSide = boxScoreTeamTab === 'home' ? boxScore.home : boxScore.away;
+                const awayInfo = getTeamInfo(boxScore.away?.abbr);
+                const homeInfo = getTeamInfo(boxScore.home?.abbr);
+                const ls = boxScore.linescore || {};
+                const lsInnings = Array.isArray(ls.innings) ? ls.innings : [];
+                const activeSide = (boxScoreTeamTab === 'home' ? boxScore.home : boxScore.away) || { batters: [], pitchers: [] };
                 const activeSideInfo = boxScoreTeamTab === 'home' ? homeInfo : awayInfo;
-                const inningCount = Math.max(9, ls.innings?.length || 0);
+                const inningCount = Math.max(9, lsInnings.length);
                 const inningNums = Array.from({ length: inningCount }, (_, i) => i + 1);
                 const highlightsList = boxScore.highlights || [];
                 const scoringList = boxScore.scoringPlays || [];
@@ -9561,8 +9634,8 @@ export default function App() {
                     <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                       <div className="md:col-span-8 space-y-2">
                         {[
-                          { info: awayInfo, runs: ls.away.runs, hits: ls.away.hits, err: ls.away.errors },
-                          { info: homeInfo, runs: ls.home.runs, hits: ls.home.hits, err: ls.home.errors },
+                          { info: awayInfo, runs: ls.away?.runs, hits: ls.away?.hits, err: ls.away?.errors },
+                          { info: homeInfo, runs: ls.home?.runs, hits: ls.home?.hits, err: ls.home?.errors },
                         ].map((row, idx) => (
                           <div key={idx} className="flex items-center justify-between">
                             <button
@@ -9682,13 +9755,13 @@ export default function App() {
                           </thead>
                           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                             {[
-                              { abbr: awayInfo.abbr, key: 'awayRuns', totals: ls.away },
-                              { abbr: homeInfo.abbr, key: 'homeRuns', totals: ls.home },
+                              { abbr: awayInfo.abbr, key: 'awayRuns', totals: ls.away || {} },
+                              { abbr: homeInfo.abbr, key: 'homeRuns', totals: ls.home || {} },
                             ].map((r) => (
                               <tr key={r.abbr}>
                                 <td className="py-2 pl-3 pr-2 text-left font-black">{r.abbr}</td>
                                 {inningNums.map((n) => {
-                                  const inn = ls.innings.find((x) => x.num === n);
+                                  const inn = lsInnings.find((x) => x.num === n);
                                   const val = inn ? inn[r.key] : null;
                                   return (
                                     <td key={n} className="py-2 px-1.5 font-semibold text-slate-600 dark:text-slate-300">
@@ -9696,9 +9769,9 @@ export default function App() {
                                     </td>
                                   );
                                 })}
-                                <td className="py-2 px-2 font-black text-sky-500 border-l border-slate-200 dark:border-slate-800">{r.totals.runs ?? '—'}</td>
-                                <td className="py-2 px-2 font-bold">{r.totals.hits ?? '—'}</td>
-                                <td className="py-2 px-2">{r.totals.errors ?? '—'}</td>
+                                <td className="py-2 px-2 font-black text-sky-500 border-l border-slate-200 dark:border-slate-800">{r.totals?.runs ?? '—'}</td>
+                                <td className="py-2 px-2 font-bold">{r.totals?.hits ?? '—'}</td>
+                                <td className="py-2 px-2">{r.totals?.errors ?? '—'}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -9929,7 +10002,7 @@ export default function App() {
                           <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
                             {activeSideInfo.name} Batting (Click any player for full profile)
                           </h4>
-                          {activeSide.batters.length === 0 ? (
+                          {(activeSide.batters || []).length === 0 ? (
                             <p className="text-xs text-slate-400">Lineup / batting stats not posted yet.</p>
                           ) : (
                             <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
