@@ -117,6 +117,16 @@ function getTeamBadgeStyle(hexColor) {
   };
 }
 
+function getTeamBadgeLogoVariant(hexColor) {
+  const hex = String(hexColor || '#334155').replace('#', '');
+  if (hex.length !== 6) return 'dark';
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.62 ? 'light' : 'dark';
+}
+
 const MLB_ABBR_TO_ID = {
   LAA: 108, ARI: 109, BAL: 110, BOS: 111, CHC: 112,
   CIN: 113, CLE: 114, COL: 115, DET: 116, HOU: 117,
@@ -1310,14 +1320,16 @@ export default function App() {
     const rawId = Number(candidate?.playerId ?? candidate?.id ?? candidate?.player_id);
     if (!Number.isInteger(rawId) || rawId <= 0) return;
 
+    const alreadyPinned = pinnedPlayerIdSet.has(rawId);
+    if (!alreadyPinned && !isEligibleToPinPlayer(candidate)) {
+      setSyncNotice('Only MLB players (active, retired, or historical) can be pinned — minor-league prospects are excluded.');
+      return;
+    }
+
     setPinnedPlayers((prev) => {
       const exists = prev.some((p) => Number(p.playerId) === rawId);
       if (exists) {
         return prev.filter((p) => Number(p.playerId) !== rawId);
-      }
-      if (!isEligibleToPinPlayer(candidate)) {
-        setSyncNotice('Only MLB players (active, retired, or historical) can be pinned — minor-league prospects are excluded.');
-        return prev;
       }
       const normalized = normalizePinnedPlayer(candidate);
       if (!normalized) return prev;
@@ -1327,6 +1339,7 @@ export default function App() {
 
   const clearAllPinnedPlayers = () => {
     setPinnedPlayers([]);
+    setPinnedOnlyFeed(false);
   };
 
   const switchMainTab = (nextTab) => {
@@ -1378,7 +1391,18 @@ export default function App() {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const exportMenuRef = useRef(null);
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
+  const [appDownloadModalOpen, setAppDownloadModalOpen] = useState(false);
   const [installPromptEvent, setInstallPromptEvent] = useState(null);
+  const [isStandaloneApp, setIsStandaloneApp] = useState(() => {
+    try {
+      return (
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.navigator.standalone === true
+      );
+    } catch {
+      return false;
+    }
+  });
 
   // MLB News Tab state
   const [newsArticles, setNewsArticles] = useState([]);
@@ -2053,11 +2077,49 @@ export default function App() {
       const choice = await installPromptEvent.userChoice;
       if (choice?.outcome === 'accepted') {
         setInstallPromptEvent(null);
+        setIsStandaloneApp(true);
       }
     } catch {
       // ignore
     }
   };
+
+  // Auto-reset Pinned Feed filter if user unpins their last player so feed never gets stuck empty
+  useEffect(() => {
+    if (pinnedOnlyFeed && pinnedPlayers.length === 0) {
+      setPinnedOnlyFeed(false);
+    }
+  }, [pinnedOnlyFeed, pinnedPlayers.length]);
+
+  // Keep Pinned Players, My Teams, Watchlist, and Team Theme synced across open browser tabs & installed app window
+  useEffect(() => {
+    const onStorageSync = (e) => {
+      if (!e || !e.key) {
+        setPinnedPlayers(loadPinnedPlayers());
+        return;
+      }
+      if (e.key.includes('pinned')) {
+        setPinnedPlayers(loadPinnedPlayers());
+      } else if (e.key === 'hst_my_teams') {
+        try {
+          const parsed = e.newValue ? JSON.parse(e.newValue) : [];
+          if (Array.isArray(parsed)) setSavedMyTeams(parsed);
+        } catch {}
+      } else if (e.key === 'hst_watchlist') {
+        try {
+          const parsed = e.newValue ? JSON.parse(e.newValue) : [];
+          if (Array.isArray(parsed)) setWatchlistIds(parsed);
+        } catch {}
+      } else if (e.key === 'hst_team_theme') {
+        const nextTheme = e.newValue && MLB_TEAMS.some((t) => t.abbr === e.newValue) ? e.newValue : 'DEFAULT';
+        setTeamTheme(nextTheme);
+      } else if (e.key === 'hst_theme') {
+        setDarkMode(e.newValue !== 'light');
+      }
+    };
+    window.addEventListener('storage', onStorageSync);
+    return () => window.removeEventListener('storage', onStorageSync);
+  }, []);
 
   // Open direct-linked ?player= or ?game= on first load
   useEffect(() => {
@@ -2230,6 +2292,7 @@ export default function App() {
         !e.altKey &&
         !playerSearchOpen &&
         !shortcutsModalOpen &&
+        !appDownloadModalOpen &&
         !selectedGamePk &&
         /^[1-7]$/.test(e.key)
       ) {
@@ -2242,7 +2305,9 @@ export default function App() {
       }
 
       if (e.key === 'Escape') {
-        if (shortcutsModalOpen) {
+        if (appDownloadModalOpen) {
+          setAppDownloadModalOpen(false);
+        } else if (shortcutsModalOpen) {
           setShortcutsModalOpen(false);
         } else if (playerSearchOpen) {
           setPlayerSearchOpen(false);
@@ -2270,6 +2335,7 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    appDownloadModalOpen,
     shortcutsModalOpen,
     playerSearchOpen,
     themeMenuOpen,
@@ -5606,7 +5672,7 @@ export default function App() {
                                           style={getTeamBadgeStyle(tInfo.color)}
                                           title={`Open ${tInfo.name} Team Hub`}
                                         >
-                                          <TeamLogo abbr={tInfo.abbr} size="xs" className="!w-3.5 !h-3.5" />
+                                          <TeamLogo abbr={tInfo.abbr} size="xs" variant={getTeamBadgeLogoVariant(tInfo.color)} className="!w-3.5 !h-3.5" />
                                           <span>{tInfo.abbr}</span>
                                         </button>
                                         <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
@@ -5747,7 +5813,7 @@ export default function App() {
                                       style={getTeamBadgeStyle(destTeam.color)}
                                       title={`View ${destTeam.name} Hub`}
                                     >
-                                      <TeamLogo abbr={destTeam.abbr} size="xs" className="!w-3.5 !h-3.5" />
+                                      <TeamLogo abbr={destTeam.abbr} size="xs" variant={getTeamBadgeLogoVariant(destTeam.color)} className="!w-3.5 !h-3.5" />
                                       <span>{destTeam.abbr}</span>
                                     </button>
                                     {isReportedArticleCard ? (
@@ -7517,7 +7583,7 @@ export default function App() {
                                 >
                                   <td className="py-2.5 pl-4 pr-2 font-bold flex items-center gap-2">
                                     <span className="w-6 h-6 rounded-lg bg-slate-900/90 dark:bg-slate-950 border border-slate-700/40 flex items-center justify-center p-0.5 shrink-0">
-                                      <TeamLogo abbr={tInfo.abbr} size="xs" variant={darkMode ? 'dark' : 'light'} />
+                                      <TeamLogo abbr={tInfo.abbr} size="xs" variant="dark" />
                                     </span>
                                     <span className="truncate">{tInfo.short}</span>
                                     {t.clinchIndicator && (
@@ -8291,15 +8357,34 @@ export default function App() {
                         <p className="text-xs text-slate-400">No logged additions yet.</p>
                       ) : (
                         <ul className="space-y-2.5 text-sm">
-                          {additions.map((a) => (
+                          {additions.map((a) => {
+                            const receivedLegs =
+                              a.move_type === 'TRADE'
+                                ? a.team_a === hubTeam
+                                  ? a.team_a_receives || []
+                                  : a.team_b === hubTeam
+                                  ? a.team_b_receives || []
+                                  : []
+                                : [];
+                            const primaryLeg = receivedLegs.find((p) => p?.playerId) || null;
+                            const resolvedId = a.player_id || primaryLeg?.playerId || null;
+                            const resolvedName = a.player_name || primaryLeg?.playerName || '';
+                            const isTradeNoPlayer = a.move_type === 'TRADE' && !resolvedId;
+                            return (
                             <li
                               key={a.id}
-                              onClick={() => a.player_id && openPlayerModal(a.player_id, a.player_name, hubTeam)}
+                              onClick={() => resolvedId && openPlayerModal(resolvedId, resolvedName, hubTeam)}
                               className={`p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-800 flex items-start gap-3 transition ${
-                                a.player_id ? 'cursor-pointer hover:border-emerald-500/40' : ''
+                                resolvedId ? 'cursor-pointer hover:border-emerald-500/40' : ''
                               }`}
                             >
-                              <PlayerAvatar playerId={a.player_id} playerName={a.player_name} teamAbbr={hubTeam} size="sm" />
+                              {isTradeNoPlayer ? (
+                                <span className="w-10 h-10 rounded-full shrink-0 flex items-center justify-center bg-emerald-500/12 border border-emerald-500/30 text-emerald-500">
+                                  <ArrowLeftRight className="w-4 h-4" />
+                                </span>
+                              ) : (
+                                <PlayerAvatar playerId={resolvedId} playerName={resolvedName} teamAbbr={hubTeam} size="sm" />
+                              )}
                               <div className="min-w-0 flex-1">
                                 <div className="font-bold text-xs sm:text-sm leading-snug">{decodeHtml(a.headline)}</div>
                                 <div className="text-[11px] text-slate-400 mt-1 flex flex-wrap items-center gap-1.5">
@@ -8323,7 +8408,8 @@ export default function App() {
                                 </div>
                               </div>
                             </li>
-                          ))}
+                            );
+                          })}
                         </ul>
                       )}
                     </div>
@@ -8341,15 +8427,34 @@ export default function App() {
                         <p className="text-xs text-slate-400">No logged departures yet.</p>
                       ) : (
                         <ul className="space-y-2.5 text-sm">
-                          {subtractions.map((s) => (
+                          {subtractions.map((s) => {
+                            const sentLegs =
+                              s.move_type === 'TRADE'
+                                ? s.team_b === hubTeam
+                                  ? s.team_a_receives || []
+                                  : s.team_a === hubTeam
+                                  ? s.team_b_receives || []
+                                  : []
+                                : [];
+                            const primaryLeg = sentLegs.find((p) => p?.playerId) || null;
+                            const resolvedId = s.player_id || primaryLeg?.playerId || null;
+                            const resolvedName = s.player_name || primaryLeg?.playerName || '';
+                            const isTradeNoPlayer = s.move_type === 'TRADE' && !resolvedId;
+                            return (
                             <li
                               key={s.id}
-                              onClick={() => s.player_id && openPlayerModal(s.player_id, s.player_name, hubTeam)}
+                              onClick={() => resolvedId && openPlayerModal(resolvedId, resolvedName, hubTeam)}
                               className={`p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-800 flex items-start gap-3 transition ${
-                                s.player_id ? 'cursor-pointer hover:border-rose-500/40' : ''
+                                resolvedId ? 'cursor-pointer hover:border-rose-500/40' : ''
                               }`}
                             >
-                              <PlayerAvatar playerId={s.player_id} playerName={s.player_name} teamAbbr={hubTeam} size="sm" />
+                              {isTradeNoPlayer ? (
+                                <span className="w-10 h-10 rounded-full shrink-0 flex items-center justify-center bg-rose-500/12 border border-rose-500/30 text-rose-500">
+                                  <ArrowLeftRight className="w-4 h-4" />
+                                </span>
+                              ) : (
+                                <PlayerAvatar playerId={resolvedId} playerName={resolvedName} teamAbbr={hubTeam} size="sm" />
+                              )}
                               <div className="min-w-0 flex-1">
                                 <div className="font-bold text-xs sm:text-sm leading-snug">{decodeHtml(s.headline)}</div>
                                 <div className="text-[11px] text-slate-400 mt-1 flex flex-wrap items-center gap-1.5">
@@ -8361,7 +8466,8 @@ export default function App() {
                                 </div>
                               </div>
                             </li>
-                          ))}
+                            );
+                          })}
                         </ul>
                       )}
                     </div>
@@ -8799,7 +8905,7 @@ export default function App() {
                                   <td className="py-3 px-2 whitespace-nowrap">
                                     <div className="flex items-center gap-2.5">
                                       <span className="w-7 h-7 rounded-md bg-slate-900/90 dark:bg-slate-950 border border-slate-700/40 flex items-center justify-center p-0.5 shrink-0">
-                                        <TeamLogo abbr={t.abbr} size="xs" variant={darkMode ? 'dark' : 'light'} />
+                                        <TeamLogo abbr={t.abbr} size="xs" variant="dark" />
                                       </span>
                                       <div className="min-w-0">
                                         <div className="font-bold text-xs sm:text-sm leading-tight">
@@ -9030,21 +9136,18 @@ export default function App() {
               Made by Brandon Au
             </p>
             <div className="flex items-center gap-2.5">
-              <a
-                href="/Hot-Stove-Tracker-Windows-Launcher.zip"
-                download="Hot-Stove-Tracker-Windows-Launcher.zip"
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300/80 dark:border-slate-700 hover:border-sky-500 hover:text-sky-500 transition"
-                title="Download the Custom Windows Desktop Launcher (.zip)"
-              >
-                <Download className="w-3 h-3 text-sky-500" />
-                <span>Windows Launcher</span>
-              </a>
-              {installPromptEvent && (
+              {!isStandaloneApp && (
                 <button
                   type="button"
-                  onClick={handleInstallDesktopApp}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30 hover:bg-sky-500/25 transition"
-                  title="Install Hot Stove Tracker as a standalone Windows/Desktop App"
+                  onClick={() => {
+                    if (installPromptEvent) {
+                      handleInstallDesktopApp();
+                    } else {
+                      setAppDownloadModalOpen(true);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-extrabold bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30 hover:bg-sky-500/25 transition"
+                  title="Install Hot Stove Tracker as a standalone Desktop / Mobile App"
                 >
                   <Download className="w-3 h-3" />
                   <span>Install App</span>
@@ -10039,6 +10142,65 @@ export default function App() {
               >
                 Done
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {appDownloadModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setAppDownloadModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-pop-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <BrandLogo className="w-7 h-7" />
+                <div>
+                  <h3 className="text-sm font-extrabold leading-tight">Install Hot Stove Tracker</h3>
+                  <p className="text-[11px] text-slate-400">Same live web app in its own window</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAppDownloadModalOpen(false)}
+                aria-label="Close install dialog"
+                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Install Hot Stove Tracker directly from your browser for a dedicated Desktop or Home Screen icon—it stays 100% synced with the live website automatically.
+              </p>
+
+              {installPromptEvent ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await handleInstallDesktopApp();
+                    setAppDownloadModalOpen(false);
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-extrabold bg-sky-600 hover:bg-sky-500 text-white shadow-sm transition"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Install App</span>
+                </button>
+              ) : (
+                <div className="space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
+                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <strong>Windows (Edge / Chrome):</strong> Click the <strong>Install</strong> icon on the right side of the address bar, or open menu (<strong>⋯</strong>) → <strong>Apps → Install this site as an app</strong>.
+                  </div>
+                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <strong>iPhone / iPad (Safari):</strong> Tap <strong>Share</strong> → <strong>Add to Home Screen</strong>.
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
